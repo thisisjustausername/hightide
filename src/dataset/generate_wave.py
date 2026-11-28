@@ -16,6 +16,7 @@ from torch import Tensor
 from tqdm import tqdm
 
 from src import image_size
+
 # from src.dataset.masks import PerlinNoise
 
 
@@ -236,7 +237,7 @@ class WaveGenerator:
         amplitude: Callable[[], float],
         phase: Callable[[], float],
         period: Callable[[], float],
-        num_waves: Callable[[], int] | int,
+        num_waves: Callable[[], int] | int | None,
         time_steps: int,
         img_shape: tuple[int, int],
         alpha: Callable[[], float] | None = None,
@@ -254,7 +255,7 @@ class WaveGenerator:
         self.phase: Callable[[], float] = phase
         self.period: Callable[[], float] = period
         self.alpha: Callable[[], float] | None = alpha
-        self.num_waves: Callable[[], int] = num_waves if callable(num_waves) else lambda: num_waves # type: ignore
+        self.num_waves: Callable[[], int] = num_waves if callable(num_waves) else lambda: num_waves if num_waves is not None else None # type: ignore
         self.time_steps: int = time_steps
         self.img_shape:tuple[int, int] = img_shape
         self.to_cpu: bool = to_cpu
@@ -281,7 +282,7 @@ class WaveGenerator:
             [
                 generate_wave(
                     # timestep overrides timestep from params
-                    **(params | {'timestep': timestep}), device=self.device
+                    **(params | {'timestep': timestep}), device=self.device # type: ignore
                 ) for timestep in range(self.time_steps)
             ]
         )
@@ -293,6 +294,8 @@ class WaveGenerator:
         Returns:
             SuperWave: A SuperWave instance containing the WaveParams instance and the corresponding Tensor with `time_steps` many frames (wave images).
         """
+        if self.num_waves is None:
+            raise ValueError("num_waves must be provided to generate a SuperWave.")
         params: tuple[WaveParams, ...] = tuple(self.create() for _ in range(self.num_waves()))
         return SuperWave(
             wave_params=params,
