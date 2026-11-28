@@ -16,6 +16,7 @@ from torch import Tensor
 from torch.nn import Parameter
 
 import src.parameters as params
+from datasets import Dataset
 from src.dataset.generate_wave import SuperWave, WaveParams, wave_series_to_imgs
 
 
@@ -159,6 +160,59 @@ class PhasePredictor:
         return self.generate_super_wave(self.phases.detach())
 
 
+def load_sample(
+    dataset_folder: str,
+    batch_size: int,
+    item: int,
+    device: torch.device | None = None
+) -> tuple[SuperWave, tuple[WaveParams, ...]]:
+    """
+    Load a single sample from the new batch-based HuggingFace dataset format.
+
+    The new format stores samples in batches: datasets/<folder>/batch_<N>/
+    where batch N contains samples at indices [N*batch_size : (N+1)*batch_size).
+    Each batch is a HuggingFace Dataset saved via save_to_disk().
+
+    Args:
+        dataset_folder: Name of the dataset folder (e.g. 'wave_dataset_2')
+        batch_size: Number of samples per batch
+        item: Global sample index
+        device: Device to load the tensor on
+
+    Returns:
+        Tuple of (SuperWave, tuple of WaveParams)
+    """
+    batch_index = item // batch_size
+    row_index = item % batch_size
+    batch_path = os.path.join(params.dataset_base_path, dataset_folder, f'batch_{batch_index}')
+
+    dataset: Dataset = Dataset.load_from_disk(batch_path)
+    sample = dataset[row_index]
+
+    # Extract wave_img tensor
+    wave_img = torch.tensor(sample['wave_img'], dtype=torch.float32, device=device)
+
+    # Extract params: new format stores as list of dicts (no timestep/img_shape)
+    raw_params = sample['params']
+    wave_params = tuple(WaveParams(**{k: v for k, v in p.items()}) for p in raw_params)
+
+    time_steps: int = int(sample['time_steps'])
+    image_shape: tuple[int, int] = tuple(int(x) for x in sample['image_shape']) # type: ignore
+
+    # Build SuperWave with the loaded tensor
+    super_wave = SuperWave(
+        wave_params=wave_params,
+        time_steps=time_steps,
+        image_shape=image_shape,
+        device=device
+    )
+    # Replace the regenerated wave_img with the one from disk
+    # TODO: maybe remove as it is being generated from SuperWave class already
+    super_wave.wave_img = wave_img
+
+    return super_wave, wave_params
+
+
 def prediction_pipeline(
     item: int,
     time_steps: int = 7,
@@ -168,7 +222,9 @@ def prediction_pipeline(
     early_stopping: int = 30,
     steps: int = 1500,
     device: torch.device | None = None,
-    verbose: bool = True
+    verbose: bool = True,
+    dataset_folder: str = 'wave_dataset_2',
+    batch_size: int = 1000,
 ) -> None:
     """
     Pipeline to predict and save the phases of a wave given its parameters.
@@ -177,13 +233,15 @@ def prediction_pipeline(
         item (int): The index of the wave item in the dataset.
         time_steps (int): The number of time steps for the wave.
         image_shape (tuple[int, int]): The shape of the wave images.
-        loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used. Create the function using def and add its code into its docstring for documetation purposes in results.json.
+        loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
         learning_rate (float): The learning rate for the optimizer.
         early_stopping (int): The number of steps to wait for improvement before stopping early.
         steps (int): The maximum number of optimization steps to perform.
         device (torch.device | None): The device to use for computation. If None, the default device is used.
         verbose (bool): Whether to print information during the prediction process.
-
+        dataset_format (str): Dataset format - 'new' for batch-based HF format, 'old' for pickle-based.
+        dataset_folder (str): Folder name for new format datasets.
+        batch_size (int): Batch size for new format (used to compute batch index from item).
     """
 
     device = device if device is not None else torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -196,15 +254,17 @@ def prediction_pipeline(
             return ((pred - true) ** 2).mean()
         loss_func = mse
 
-    with open(os.path.join(params.dataset_base_path, 'wave_dataset', str(item), 'params.pkl'), 'rb') as f:
-        parameters = pickle.load(f)
-
-    super_wave = SuperWave(
-        wave_params=tuple(WaveParams(**p) for p in parameters),
-        time_steps=time_steps,
-        image_shape=image_shape,
-        device=device
+    # Load sample from the appropriate dataset format
+    super_wave, original_params = load_sample(
+        item=item,
+        device=device,
+        dataset_folder=dataset_folder,
+        batch_size=batch_size
     )
+
+    # Override time_steps and image_shape from loaded data if they differ
+    actual_time_steps = super_wave.time_steps
+    actual_image_shape = super_wave.image_shape
 
     initial_phases = torch.full((len(super_wave.params),), 0.0, dtype=torch.float64)
 
@@ -222,7 +282,9 @@ def prediction_pipeline(
     if verbose:
         print(f'Difference in wave phases: {wave_predictor.phases.detach().cpu().numpy() - wave_predictor.original_phases.detach().cpu().numpy()}')
 
-    base_path = os.path.join(params.dataset_base_path, 'wave_dataset', str(item), 'phase_pred')
+    # Determine save path based on format
+    batch_index = item // batch_size
+    base_path = os.path.join(params.dataset_base_path, dataset_folder, f'batch_{batch_index}', f'sample_{item}', 'phase_pred')
     os.makedirs(base_path, exist_ok=True)
 
     # save the results
@@ -238,6 +300,9 @@ def prediction_pipeline(
         diff = wave_predictor.difference().cpu()
         pred_wave = wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu()
 
+    # Compute actual steps taken (may be less with early stopping)
+    actual_steps = len(wave_predictor.losses)
+
     # TODO: add amount of actually done steps (e.g. less with early stopping raised)
     with open(os.path.join(base_path, 'results.json'), 'w') as f:
         json.dump(
@@ -248,12 +313,14 @@ def prediction_pipeline(
                 'loss_func_name': wave_predictor.loss_func.__name__ if hasattr(wave_predictor.loss_func, '__name__') else str(wave_predictor.loss_func),
                 'loss_func_doc': wd.strip() if hasattr(wave_predictor.loss_func, '__doc__') and (wd := wave_predictor.loss_func.__doc__) is not None else None,
                 'initial_phases': initial_phases.detach().numpy().tolist(),
-                'time_steps': time_steps,
-                'image_shape': image_shape,
+                'time_steps': actual_time_steps,
+                'image_shape': list(actual_image_shape),
                 'learning_rate': learning_rate,
                 'early_stopping': early_stopping,
                 'steps': steps,
+                'actual_steps': actual_steps,
                 'number_of_waves': len(super_wave.params),
+                'sample_index': item,
                 'losses': wave_predictor.losses,
             }, f, indent=4
         )
@@ -294,8 +361,11 @@ if __name__ == '__main__':
         '''
         return ((pred - true) ** 2).mean()
 
+    # Use new batch-based dataset format
+    BATCH_SIZE = 1000
+    samples_amount = 100  # test with first 100 samples (first batch)
 
-    for i in tqdm(range(8984), desc='Predicting wave phases'):
+    for i in tqdm(range(samples_amount), desc='Predicting wave phases'):
         prediction_pipeline(
             item=i,
             time_steps=7,
@@ -305,5 +375,7 @@ if __name__ == '__main__':
             early_stopping=30,
             steps=2000,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
-            verbose=False
+            verbose=False,
+            dataset_folder='wave_dataset_2',
+            batch_size=BATCH_SIZE
         )
