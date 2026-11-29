@@ -392,7 +392,7 @@ def main():
     task_queue: mp.Queue = ctx.Queue(maxsize=NUM_WORKERS * 4)
     result_queue: mp.Queue = ctx.Queue()
     processes = []
-    num_procs = min(NUM_WORKERS, torch.cuda.device_count() if torch.cuda.is_available() else 1)
+    num_procs = NUM_WORKERS # min(NUM_WORKERS, torch.cuda.device_count() if torch.cuda.is_available() else 1)
     base_seed = 42
     seeds = np.random.SeedSequence(base_seed).spawn(num_procs)
     for index, seed in enumerate(seeds):
