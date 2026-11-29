@@ -335,8 +335,10 @@ def worker(
 
                 }
             )
-            full_spectrum_list.sort(key=lambda x: x['angle_offset'])
-            result_queue.put(full_spectrum_list)
+        full_spectrum_list.sort(key=lambda x: x['normalized_discretized_offset'])
+
+        # Put the full spectrum list on the queue once, after all angles are done
+        result_queue.put(full_spectrum_list)
             # result_queue.put(result)
 
 
