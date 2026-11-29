@@ -46,22 +46,23 @@ NUM_SAMPLES = 100  # change to 1000 for full run
 NUM_ANGLE_STEPS = 360
 ANGLE_RANGE = 360 # so when steps = 36 and range = 360 then step size will be 10 degrees
 
-NORMALIZED_STEP_SIZE = ANGLE_RANGE / NUM_ANGLE_STEPS / INTERVAL_STEPS
+NORMALIZED_STEPs_COUNT = ANGLE_RANGE / NUM_ANGLE_STEPS * INTERVAL_STEPS
 
 def negative_power_of_10(x):
     if x <= 0:
         raise ValueError("Input must be positive.")
     return round(math.log10(x))
 
-def is_negative_power_of_10(x):
-    if x <= 0:
-        return False
-    k = round(math.log10(x))
-    return k <= 0 and math.isclose(x, 10.0 ** k)
-if not is_negative_power_of_10(NORMALIZED_STEP_SIZE):
-    raise ValueError(f"Normalized step size {NORMALIZED_STEP_SIZE} is not a negative power of 10. Please adjust NUM_ANGLE_STEPS or INTERVAL_STEPS to ensure the step size is a negative power of 10. " \
+def power_of_10_exponent(x):
+    k = round(math.log10(x)) if x > 0 else -1
+    if k < 0 or not math.isclose(x, 10.0 ** k):
+        raise ValueError(f"{x} must be 1, 10, 100, ...")
+    return k
+if not power_of_10_exponent(NORMALIZED_STEPs_COUNT):
+    raise ValueError(f"Normalized step size {NORMALIZED_STEPs_COUNT} is not a negative power of 10. Please adjust NUM_ANGLE_STEPS or INTERVAL_STEPS to ensure the step size is a negative power of 10. " \
         "This is important, as the normalized_discretized_offset computation uses this as assumption.")
 
+DIGITS = power_of_10_exponent(NORMALIZED_STEPs_COUNT)
 # Multi-start gradient descent
 NUM_STARTS = 10
 LEARNING_RATE = 1e-3
@@ -74,7 +75,6 @@ NUM_WORKERS = 32
 
 # Output
 OUTPUT_DIR = 'monte_carlo_angle_results'
-
 
 # Configure functions for computing offset of perturbed parameter
 # TODO: check docstring interval
@@ -91,7 +91,7 @@ def cycle_interval(interval_len: float, normalize: bool = True) -> Callable[[flo
     Returns:
         Callable[[float, float], float]: Function that computes the wrapped difference between perturbed and real parameter values.
     """
-    return lambda alpha_pred, alpha_true: (((abs((diff := alpha_pred - alpha_true) + interval_len / 2) % (interval_len)) - interval_len / 2) * (-1 if diff >= 0 else 1)) / ((interval_len / 2) if normalize else 1)
+    return lambda alpha_pred, alpha_true: (((alpha_pred - alpha_true + interval_len / 2) % (interval_len)) - interval_len / 2) / ((interval_len / 2) if normalize else 1)
 
 # TODO: check docstring interval
 def normal_interval(normalize: bool = True) -> Callable[[float, float], float]:
@@ -269,8 +269,7 @@ def worker(
     device = torch.device(f'cuda:{process_id % torch.cuda.device_count()}' if torch.cuda.is_available() else 'cpu')
 
     # Build angle sweep values
-    angle_values = np.linspace(0, 360, NUM_ANGLE_STEPS)
-    digits = negative_power_of_10(NORMALIZED_STEP_SIZE)
+    angle_values = np.linspace(0, ANGLE_RANGE, NUM_ANGLE_STEPS, endpoint=False) # exclude 360 degrees
 
     while True:
         task = task_queue.get()
@@ -331,7 +330,7 @@ def worker(
                     'angle_deg': float(angle_deg),
                     'original_angle': original_angle,
                     'angle_offset': (offset := offset_func(float(angle_deg), original_angle)),
-                    'normalized_discretized_offset': round(offset, digits),
+                    'normalized_discretized_offset': round(offset, DIGITS),
 
                 }
             )
@@ -439,7 +438,7 @@ def main():
     all_entries = []
     for spectrum_list in worker_results:
         if spectrum_list:
-            all_entries.extend(spectrum_list[-1])  # last entry has all angle steps
+            all_entries.extend(spectrum_list)  # spectrum_list IS the full list
 
     # Create buckets by (sample_idx, subwave_idx, normalized_discretized_offset)
     buckets: dict[tuple[int, int], dict[float, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
