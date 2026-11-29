@@ -188,7 +188,7 @@ def _run_multi_start(
     best_superwave = None
     best_diff = None
 
-    for init_phases in initial_phases_list:
+    for init_idx, init_phases in enumerate(initial_phases_list):
         predictor = PhasePredictor(
             original_wave=super_wave,
             approximated_wave=approx_wave,
@@ -207,7 +207,7 @@ def _run_multi_start(
 
         if final_loss < best_loss:
             best_loss = final_loss
-            best_idx = initial_phases_list.index(init_phases)
+            best_idx = init_idx
             best_phases = predictor.phases.detach().cpu().numpy().copy()
             best_superwave = pred_wave
             best_diff = diff
