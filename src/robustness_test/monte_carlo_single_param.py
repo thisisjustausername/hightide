@@ -263,8 +263,8 @@ def worker(
         process_id (int): Integer ID of this worker process (used for device selection)
         np_seed (int): Random seed for numpy (torch seed is derived as np_seed + 1000)
     """
-    np.random.seed(np_seed)
-    torch.manual_seed(np_seed + 1000)
+    rng = np.random.default_rng(np_seed)
+    torch.manual_seed(int(np_seed.generate_state(1)[0]) + 1000)
 
     device = torch.device(f'cuda:{process_id % torch.cuda.device_count()}' if torch.cuda.is_available() else 'cpu')
 
