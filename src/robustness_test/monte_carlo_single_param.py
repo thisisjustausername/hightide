@@ -383,12 +383,12 @@ def main():
     print(f"Angle sweep: 0 to 360 degrees in {NUM_ANGLE_STEPS} steps")
     print(f"First few sample→subwave mappings: {dict(list(sample_subwave_map.items())[:5])}")
 
-    # Create queues
-    task_queue: mp.Queue = mp.Queue(maxsize=NUM_WORKERS * 4)
-    result_queue: mp.Queue = mp.Queue()
-
     # Start workers with unique seeds
     ctx = mp.get_context('spawn')
+
+    # Create queues using the same context
+    task_queue: mp.Queue = ctx.Queue(maxsize=NUM_WORKERS * 4)
+    result_queue: mp.Queue = ctx.Queue()
     processes = []
     num_procs = min(NUM_WORKERS, torch.cuda.device_count() if torch.cuda.is_available() else 1)
     base_seed = 42
