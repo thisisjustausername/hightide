@@ -70,7 +70,7 @@ OPT_STEPS = 800
 VERBOSE = False
 
 # Multiprocessing
-NUM_WORKERS = 8
+NUM_WORKERS = 32
 
 # Output
 OUTPUT_DIR = 'monte_carlo_angle_results'
