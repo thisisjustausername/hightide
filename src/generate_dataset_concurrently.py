@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from tqdm import tqdm
 
-from src.dataset.generate_dataset import save
+# from src.dataset.generate_dataset import save
 from src.dataset.generate_wave import WaveCollection, WaveGenerator
 
 folder_name = 'wave_dataset'
@@ -24,6 +24,7 @@ def worker(wave_generator, num_waves: int | tuple[int, int], num_samples_per_wor
     for _ in range(num_samples_per_worker):
         result_queue.put(wave_collection.create())
 
+@DeprecationWarning
 def save_sample(sample, idx, scale, match_range):
         os.mkdir(f'datasets/{folder_name}/{idx}')
         d_params = sample[0]
@@ -33,6 +34,7 @@ def save_sample(sample, idx, scale, match_range):
 
         with open(f'datasets/{folder_name}/{idx}/tensors.pkl', 'wb') as f:
             pickle.dump(data, f)
+        raise NotImplementedError('Not implemented for new batch dataset')
         save(wave_series=data, path=f'datasets/{folder_name}/{idx}', scale=scale, match_range=match_range)
 
 ctx = multiprocessing.get_context('fork')
@@ -47,8 +49,8 @@ counts = [base + (i < extra) for i in range(num_workers)]
 
 def create_wave_generator():
     return WaveGenerator(
-        resolution_px_per_km = lambda : 2,
-        resolution_seconds_per_time_step = lambda : 30,
+        resolution_px_per_km = 2,
+        resolution_seconds_per_time_step = 30,
         angle = lambda : np.random.uniform(0, 360), # 180 would be sufficient
         wavelength = lambda : np.random.uniform(5, 30),
         amplitude = lambda : np.random.uniform(2, 10),
@@ -57,13 +59,13 @@ def create_wave_generator():
         alpha = lambda : np.random.uniform(0.2, 0.8),
         time_steps = 7,
         img_shape = (256, 256)
-    )
+    ) # type: ignore
 
 
 processes = [ctx.Process(target=worker, args=(create_wave_generator(), (1, 5), counts[i], seeds[i], result_queue)) for i in range(num_workers)]
 for p in processes:
     p.start()
-
+'''
 sephamore = threading.Semaphore(10_000)
 
 def on_done(future):
@@ -77,5 +79,6 @@ with ThreadPoolExecutor(max_workers=32) as pool:
         sephamore.acquire()
         pool.submit(save_sample, sample, index, 'normalize', None).add_done_callback(on_done)
         del sample
+'''
 for p in processes:
     p.join()
