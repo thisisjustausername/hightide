@@ -11,7 +11,8 @@ Track best loss per angle step — produces one loss-vs-angle curve per (sample,
 Usage:
     python3 -m src.robustness_test.monte_carlo_single_param
 """
-import json  # noqa: I001
+import json
+import math
 import os
 import queue
 from collections import defaultdict
@@ -23,7 +24,6 @@ import torch
 import torch.multiprocessing as mp
 from torch import Tensor
 from tqdm import tqdm
-import math
 
 from src.dataset.generate_wave import SuperWave, WaveParams
 from src.dataset.generate_wave import save as save_wave
@@ -263,8 +263,8 @@ def worker(
         process_id (int): Integer ID of this worker process (used for device selection)
         np_seed (int): Random seed for numpy (torch seed is derived as np_seed + 1000)
     """
-    rng = np.random.default_rng(np_seed)
-    torch.manual_seed(int(np_seed.generate_state(1)[0]) + 1000)
+    rng = np.random.default_rng(np_seed) # noqa
+    torch.manual_seed(int(np_seed.generate_state(1)[0]) + 1000) # type: ignore
 
     device = torch.device(f'cuda:{process_id % torch.cuda.device_count()}' if torch.cuda.is_available() else 'cpu')
 
