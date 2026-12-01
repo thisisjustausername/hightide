@@ -1,11 +1,13 @@
 """
 Using multipe starting points for gradient descent to find the best phases for offset parameters.
 """
+
 import numpy as np
 import torch
+from torch import Tensor
 from tqdm import tqdm
 
-from src.dataset.generate_wave import SuperWave, WaveParams, wave_series_to_imgs, save
+from src.dataset.generate_wave import SuperWave, WaveParams, save
 from src.phase_predictor.phase_predictor import PhasePredictor, load_sample
 
 
@@ -69,6 +71,52 @@ phases_list = []
 final_losses = []
 diffs_list = []
 pred_superwaves_list = []
+
+'''
+def worker(
+    super_wave: SuperWave,
+    approx_wave: SuperWave,
+    initial_phases: Tensor,
+    loss_func: Callable[[Tensor, Tensor], Tensor],
+    learning_rate: float = 10e-3,
+    early_stopping: int = 30,
+    steps: int = 1200,
+    device: torch.device | None = None
+) -> tuple[float, Tensor, Tensor]:
+    wave_predictor = PhasePredictor(
+        original_wave=super_wave,
+        approximated_wave=approx_wave,
+        loss_func=loss_func,
+        initial_phases=initial_phases,
+        learning_rate=learning_rate,
+        early_stopping=early_stopping,
+        device=device
+    )
+
+    phases_list.append(wave_predictor.fit(steps=steps, verbose=verbose))
+
+    with torch.no_grad():
+        final_loss = wave_predictor.loss(wave_predictor.phases).item() # recompute, since not done after last step of optimizer
+        diff = wave_predictor.difference().cpu()
+        pred_superwave = wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu()
+    return final_loss, diff, pred_superwave
+
+# avoid supplying specific func params multiple times
+run = partial(
+    worker,
+    super_wave=super_wave,
+    approx_wave=approx_wave,
+    loss_func=loss_func,
+    learning_rate=learning_rate,
+    early_stopping=early_stopping,
+    steps=steps,
+    device=device
+)
+
+ctx = mp.get_context('spawn')
+with ctx.Pool(processes=min(8, starts)) as pool:
+
+'''
 for initial_phases in tqdm(initial_phases_list):
     wave_predictor = PhasePredictor(
         original_wave=super_wave,
@@ -87,7 +135,10 @@ for initial_phases in tqdm(initial_phases_list):
         diffs_list.append(wave_predictor.difference().cpu())
         pred_superwaves_list.append(wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu())
 
-best_run = torch.argmin(torch.tensor(final_losses))
+
+
+
+best_run = torch.argmin(Tensor(final_losses))
 best_loss = final_losses[best_run]
 best_superwave = pred_superwaves_list[best_run]
 best_diff = diffs_list[best_run]

@@ -128,7 +128,7 @@ def generate_wave_dataset(
 def generate_wave_dataset(
     wave_generator: WaveGenerator,
     num_samples: int,
-    batch_size: int | None = None,
+    batch_size: int | None = None, # type: ignore
     match_range: tuple[float, float] | None = None,
     folder_name: str | None = None,
     scale: Literal['normalize', 'cut'] | None = None,
