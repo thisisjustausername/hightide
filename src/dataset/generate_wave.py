@@ -152,7 +152,8 @@ class SuperWave:
             [
                 torch.stack(
                     [
-                        generate_wave(**(params | {'timestep': ts}), device=self.device) for params in wave_params # single wave at single point in time
+                         # single wave at single point in time
+                        generate_wave(**(params | {'timestep': ts}), device=self.device) for params in wave_params # type: ignore
                     ]
                     ).sum(dim=0) # wave_stack at single point in time
             for ts in range(time_steps)
@@ -161,7 +162,7 @@ class SuperWave:
         if to_cpu:
             self.wave_img = self.wave_img.cpu()
         if to_numpy:
-            self.wave_img = self.wave_img.numpy()
+            self.wave_img = self.wave_img.numpy() # type: ignore
 
     def save_to_images(self, folder_path: str):
         """
