@@ -159,6 +159,16 @@ class PhasePredictor:
         """
         return self.generate_super_wave(self.phases.detach())
 
+    @property
+    def predicted_wave_params(self) -> tuple[WaveParams, ...]:
+        """
+        Get the predicted wave parameters as a tuple of WaveParams objects.
+
+        Returns:
+            tuple[WaveParams, ...]: The predicted wave parameters.
+        """
+        return tuple(WaveParams(**(wp | {'phase': float(p)})) for wp, p in zip(self.wave_without_phase, self.phases.detach().cpu().numpy())) # type: ignore
+
 
 def load_sample(
     dataset_folder: str,

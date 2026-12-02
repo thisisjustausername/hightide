@@ -185,8 +185,9 @@ def _run_multi_start(
     best_idx = 0
     best_loss = float('inf')
     best_phases = None
-    best_superwave = None
-    best_diff = None
+    # best_superwave = None
+    # best_diff = None
+    best_wave_params = None
 
     for init_idx, init_phases in enumerate(initial_phases_list):
         predictor = PhasePredictor(
@@ -202,15 +203,16 @@ def _run_multi_start(
 
         with torch.no_grad():
             final_loss = predictor.loss(predictor.phases).item()
-            diff = predictor.difference().cpu()
-            pred_wave = predictor.generate_super_wave(predictor.phases).wave_img.cpu()
+            # diff = predictor.difference().cpu()
+            # pred_wave = predictor.generate_super_wave(predictor.phases).wave_img.cpu()
 
         if final_loss < best_loss:
             best_loss = final_loss
             best_idx = init_idx
             best_phases = predictor.phases.detach().cpu().numpy().copy()
-            best_superwave = pred_wave
-            best_diff = diff
+            # best_superwave = pred_wave
+            # best_diff = diff
+            best_wave_params = predictor.predicted_wave_params
 
     predicted_phases_vals = best_phases if best_phases is not None else np.zeros(len(super_wave.params))
     phase_errors = np.abs(predicted_phases_vals - np.array([p['phase'] for p in super_wave.params]))
@@ -222,8 +224,9 @@ def _run_multi_start(
         'best_phase_errors': phase_errors.tolist(),
         'best_max_phase_error': float(np.max(phase_errors)) if best_phases is not None else float('inf'),
         'best_mean_phase_error': float(np.mean(phase_errors)) if best_phases is not None else float('inf'),
-        'best_diff': best_diff,
-        'best_superwave': best_superwave,
+        # 'best_diff': best_diff,
+        # 'best_superwave': best_superwave,
+        'best_wave_params': best_wave_params,
     }
 
 
@@ -321,8 +324,8 @@ def worker(
             full_spectrum_list.append(
                 {
                     'loss': result['best_loss'],
-                    'diff': result['best_diff'].cpu().numpy(),
-                    'superwave': result['best_superwave'].cpu().numpy(),
+                    # 'diff': result['best_diff'].cpu().numpy(),
+                    # 'superwave': result['best_superwave'].cpu().numpy(),
                     'phases': result['best_phases'],
                     'sample_index': sample_idx,
                     'subwave_index': subwave_idx,
@@ -330,6 +333,7 @@ def worker(
                     'angle_deg': float(angle_deg),
                     'original_angle': original_angle,
                     'angle_offset': (offset := offset_func(float(angle_deg), original_angle)),
+                    'wave_params': result['best_wave_params'],
                     'normalized_discretized_offset': round(offset, DIGITS),
 
                 }
@@ -442,21 +446,22 @@ def main():
 
     # Create buckets by (sample_idx, subwave_idx, normalized_discretized_offset)
     buckets: dict[tuple[int, int], dict[float, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
-    original_superwaves: dict[int, Tensor] = {}
+    # original_superwaves: dict[int, Tensor] = {}
 
     for entry in all_entries:
         key = (entry['sample_index'], entry['subwave_index'])
         bucket_key = entry['normalized_discretized_offset']
         buckets[key][bucket_key].append({
             'loss': entry['loss'],
-            'diff': entry['diff'],
-            'superwave': entry['superwave'],
+            # 'diff': entry['diff'],
+            # 'superwave': entry['superwave'],
             'phases': entry['phases'],
             'angle_offset': entry['angle_offset'],
             'angle_deg': entry['angle_deg'],
             'original_angle': entry['original_angle'],
+            'wave_params': entry['wave_params'],
         })
-        original_superwaves[entry['sample_index']] = entry.get('_original_superwave', None)
+        # original_superwaves[entry['sample_index']] = entry.get('_original_superwave', None)
 
     # Save results
     print("Saving results...")
@@ -471,7 +476,9 @@ def main():
                 'count': len(entries),
                 'angle_offsets': [e['angle_offset'] for e in entries],
                 'angle_deg': [e['angle_deg'] for e in entries],
+                'original_angle': [e['original_angle'] for e in entries],
                 'losses': [e['loss'] for e in entries],
+                'wave_params': [e['wave_params'] for e in entries],
                 # 'phases': [e['phases'] for e in entries],
                 # 'diffs': [e['diff'].tolist() for e in entries],
                 # 'superwaves': [e['superwave'].tolist() for e in entries],
