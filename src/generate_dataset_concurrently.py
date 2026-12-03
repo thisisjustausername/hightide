@@ -58,8 +58,9 @@ def create_wave_generator():
         period = lambda : np.random.uniform(5, 25),
         alpha = lambda : np.random.uniform(0.2, 0.8),
         time_steps = 7,
-        img_shape = (256, 256)
-    ) # type: ignore
+        img_shape = (256, 256),
+        num_waves=None
+    )
 
 
 processes = [ctx.Process(target=worker, args=(create_wave_generator(), (1, 5), counts[i], seeds[i], result_queue)) for i in range(num_workers)]
