@@ -145,7 +145,7 @@ class PhasePredictor:
             loss = self.backpropagate()
             self.losses.append(loss.item())
             # TODO: compute early_stopping cheaper maybe
-            if self.early_stopping is not None and len(self.losses) >= self.early_stopping and min(self.losses[-self.early_stopping:]) > min(self.losses[:-self.early_stopping]) - self.improvement_threshold:
+            if self.early_stopping is not None and len(self.losses) > self.early_stopping and min(self.losses[-self.early_stopping:]) > min(self.losses[:-self.early_stopping]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     break
             if i % 10 == 0 and verbose:
