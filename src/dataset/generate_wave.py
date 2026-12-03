@@ -102,8 +102,8 @@ class WaveParams(TypedDict):
     """
     Class for Parameters needed to create a wave
     """
-    resolution_px_per_km: int
-    resolution_seconds_per_time_step: int
+    resolution_px_per_km: NotRequired[int]
+    resolution_seconds_per_time_step: NotRequired[int]
     angle: float
     wavelength: float
     amplitude: float
@@ -205,7 +205,7 @@ class SuperWave:
         Returns:
             tuple[WaveParams, ...]: A tuple containing the cleaned WaveParams objects of the SuperWave instance.
         """
-        return tuple(WaveParams(**{k: v for k, v in params.items() if k not in {'timestep', 'img_shape'}}) for params in self.params) # type: ignore
+        return tuple(WaveParams(**{k: v for k, v in params.items() if k not in {'timestep', 'img_shape', 'resolution_px_per_km', 'resolution_seconds_per_time_step'}}) for params in self.params) # type: ignore
 
 class WaveGenerator:
     """
