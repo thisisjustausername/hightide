@@ -40,7 +40,8 @@ class PhasePredictor:
         initial_phases: Tensor | None = None,
         learning_rate: float = 10e-5,
         early_stopping: int | None = None,
-        device: torch.device | None = None
+        device: torch.device | None = None,
+        improvement_threshold: float = 1e-6
     ):
         """
         Initialize the PhasePredictor with the original wave, loss function, and optimization parameters.
@@ -64,6 +65,7 @@ class PhasePredictor:
         self.img_shape: tuple[int, int] = self.original_wave.wave_img.shape[1:] # type: ignore
         self.wave_without_phase = tuple({k: v for k, v in wave.items() if k != 'phase'} for wave in self.wave.params) # use approx, and if that doesn't exist then use orig. wave
         self.early_stopping = early_stopping
+        self.improvement_threshold = improvement_threshold
         self.losses = []
         self.loss_func = loss_func
         self.original_phases = torch.tensor([wave.get('phase', torch.nan) for wave in self.original_wave.params], dtype=torch.float32)
@@ -143,7 +145,7 @@ class PhasePredictor:
             loss = self.backpropagate()
             self.losses.append(loss.item())
             # TODO: compute early_stopping cheaper maybe
-            if self.early_stopping is not None and len(self.losses) >= self.early_stopping and min(self.losses[-self.early_stopping:]) > min(self.losses):
+            if self.early_stopping is not None and len(self.losses) >= self.early_stopping and min(self.losses[-self.early_stopping:]) > min(self.losses[:-self.early_stopping]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     break
             if i % 10 == 0 and verbose:
@@ -158,6 +160,16 @@ class PhasePredictor:
             SuperWave: The predicted wave as a SuperWave object.
         """
         return self.generate_super_wave(self.phases.detach())
+
+    @property
+    def predicted_wave_params(self) -> tuple[WaveParams, ...]:
+        """
+        Get the predicted wave parameters as a tuple of WaveParams objects.
+
+        Returns:
+            tuple[WaveParams, ...]: The predicted wave parameters.
+        """
+        return tuple(WaveParams(**(wp | {'phase': float(p)})) for wp, p in zip(self.wave_without_phase, self.phases.detach().cpu().numpy())) # type: ignore
 
 
 def load_sample(
@@ -220,6 +232,7 @@ def prediction_pipeline(
     loss_func: Callable[[Tensor, Tensor], Tensor] | None = None,
     learning_rate: float = 10e-3,
     early_stopping: int = 30,
+    improvement_threshold: float = 1e-6,
     steps: int = 1500,
     device: torch.device | None = None,
     verbose: bool = True,
@@ -236,6 +249,7 @@ def prediction_pipeline(
         loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
         learning_rate (float): The learning rate for the optimizer.
         early_stopping (int): The number of steps to wait for improvement before stopping early.
+        improvement_threshold (float): The minimum improvement in loss required to continue optimization.
         steps (int): The maximum number of optimization steps to perform.
         device (torch.device | None): The device to use for computation. If None, the default device is used.
         verbose (bool): Whether to print information during the prediction process.
@@ -255,7 +269,7 @@ def prediction_pipeline(
         loss_func = mse
 
     # Load sample from the appropriate dataset format
-    super_wave, original_params = load_sample(
+    super_wave, _ = load_sample(
         item=item,
         device=device,
         dataset_folder=dataset_folder,
@@ -274,6 +288,7 @@ def prediction_pipeline(
         initial_phases=initial_phases,
         learning_rate=learning_rate,
         early_stopping=early_stopping,
+        improvement_threshold=improvement_threshold,
         device=device
     )
 
@@ -373,6 +388,7 @@ if __name__ == '__main__':
             loss_func=mse,
             learning_rate=10e-3,
             early_stopping=30,
+            improvement_threshold=1e-6,
             steps=2000,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
             verbose=False,
