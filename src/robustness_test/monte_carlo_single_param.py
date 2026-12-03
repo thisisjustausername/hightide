@@ -13,6 +13,7 @@ Usage:
 """
 import json
 import math
+import multiprocessing as mp
 import os
 import queue
 from collections import defaultdict
@@ -21,7 +22,6 @@ from typing import Any
 
 import numpy as np
 import torch
-import torch.multiprocessing as mp
 from torch import Tensor
 from tqdm import tqdm
 
