@@ -388,7 +388,7 @@ if __name__ == '__main__':
             loss_func=mse,
             learning_rate=10e-3,
             early_stopping=30,
-            improvement_threshold=1e-6,
+            improvement_threshold=1e-10,
             steps=2000,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
             verbose=False,
