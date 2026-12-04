@@ -2,11 +2,11 @@
 Monte Carlo Single-Parameter Perturbation (Angle)
 ===================================================
 
-For each sample (SuperWave), pick ONE subwave and sweep its angle from 0° to 360°
-in 3600 steps. At each step, set that subwave's angle to the sweep value (0.0°,
+For each sample (SuperWave), pick ONE subwave and sweep its parameter from 0° to 360°
+in 3600 steps. At each step, set that subwave's parameter to the sweep value (0.0°,
 0.1°, ..., 360.0°). All other subwaves keep their original parameters.
-Run multi-start gradient descent to predict phases at each angle.
-Track best loss per angle step — produces one loss-vs-angle curve per (sample, subwave).
+Run multi-start gradient descent to predict phases at each parameter.
+Track best loss per parameter step — produces one loss-vs-parameter curve per (sample, subwave).
 
 Usage:
     python3 -m src.robustness_test.monte_carlo_single_param
@@ -26,7 +26,6 @@ from torch import Tensor
 from tqdm import tqdm
 
 from src.dataset.generate_wave import SuperWave, WaveParams
-from src.dataset.generate_wave import save as save_wave
 from src.loss_funcs import mse
 from src.phase_predictor.phase_predictor import PhasePredictor, load_sample
 
@@ -43,10 +42,10 @@ INTERVAL_STEPS = 100
 NUM_SAMPLES = 100  # change to 1000 for full run
 
 # Angle sweep: 0° to 360° in NUM_ANGLE_STEPS steps
-NUM_ANGLE_STEPS = 360
-ANGLE_RANGE = 360 # so when steps = 36 and range = 360 then step size will be 10 degrees
+NUM_PARAMETER_STEPS = 360
+PARAMETER_RANGE = 360 # so when steps = 36 and range = 360 then step size will be 10 degrees
 
-NORMALIZED_STEPs_COUNT = ANGLE_RANGE / NUM_ANGLE_STEPS * INTERVAL_STEPS
+NORMALIZED_STEPs_COUNT = PARAMETER_RANGE / NUM_PARAMETER_STEPS * INTERVAL_STEPS
 
 def negative_power_of_10(x):
     if x <= 0:
@@ -59,7 +58,7 @@ def power_of_10_exponent(x):
         raise ValueError(f"{x} must be 1, 10, 100, ...")
     return k
 if not power_of_10_exponent(NORMALIZED_STEPs_COUNT):
-    raise ValueError(f"Normalized step size {NORMALIZED_STEPs_COUNT} is not a negative power of 10. Please adjust NUM_ANGLE_STEPS or INTERVAL_STEPS to ensure the step size is a negative power of 10. " \
+    raise ValueError(f"Normalized step size {NORMALIZED_STEPs_COUNT} is not a negative power of 10. Please adjust NUM_PARAMETER_STEPS or INTERVAL_STEPS to ensure the step size is a negative power of 10. " \
         "This is important, as the normalized_discretized_offset computation uses this as assumption.")
 
 DIGITS = power_of_10_exponent(NORMALIZED_STEPs_COUNT)
@@ -74,13 +73,13 @@ VERBOSE = False
 NUM_WORKERS = 32
 
 # Output
-OUTPUT_DIR = 'monte_carlo_angle_results'
+OUTPUT_DIR = 'monte_carlo_parameter_results'
 
 # Configure functions for computing offset of perturbed parameter
 # TODO: check docstring interval
 def cycle_interval(interval_len: float, normalize: bool = True) -> Callable[[float, float], float]:
     """
-    Use for the parameters: angle (and phase in theory)
+    Use for the parameters: parameter (and phase in theory)
 
     Convert error to [-pi, pi) (in code actually [-pi, pi] due to floating point precision) for interval_len 2pi.
     For interval_len 360, converts error to [-180, 180) (in code actually [-180, 180] due to floating point precision).
@@ -112,13 +111,13 @@ def get_offset_func(param_name: str, normalize: bool = True) -> Callable[[float,
     Get the appropriate offset function for a given parameter name.
 
     Args:
-        param_name (str): Name of the parameter (e.g., 'angle', 'wavelength', etc.)
+        param_name (str): Name of the parameter (e.g., 'parameter', 'wavelength', etc.)
         normalize (bool): If True, normalize the image of the function will be in [-1, 1).
     Returns:
         Callable[[float, float], float]: Function that computes the difference between perturbed and real parameter value.
     """
-    if param_name in ['angle', 'phase']:
-        return cycle_interval(360.0 if param_name == 'angle' else 2 * np.pi, normalize)
+    if param_name in ['parameter', 'phase']:
+        return cycle_interval(360.0 if param_name == 'parameter' else 2 * np.pi, normalize)
     elif param_name in ['wavelength', 'amplitude', 'period', 'alpha']:
         return normal_interval(normalize)
     else:
@@ -164,7 +163,7 @@ def _run_multi_start(
 
     Args:
         super_wave (SuperWave): Target SuperWave with ground-truth phases to match
-        perturbed_params (tuple[WaveParams, ...]): Wave parameters with one subwave's angle perturbed
+        perturbed_params (tuple[WaveParams, ...]): Wave parameters with one subwave's parameter perturbed
         initial_phases_list (list[Tensor]): List of initial phase tensors to try as starting points
         loss_func (Callable[[Tensor, Tensor], Tensor]): Loss function to minimize during optimization
         learning_rate (float): Adam optimizer learning rate
@@ -230,20 +229,20 @@ def _run_multi_start(
     }
 
 
-def _set_single_wave_angle(params: tuple[WaveParams, ...], wave_index: int, angle_deg: float) -> tuple[WaveParams, ...]:
+def _set_single_wave_parameter(params: tuple[WaveParams, ...], wave_index: int, parameter_deg: float) -> tuple[WaveParams, ...]:
     """
-    Set the angle of a single subwave to a given value, leaving all others unchanged.
+    Set the parameter of a single subwave to a given value, leaving all others unchanged.
 
     Args:
         params (tuple[WaveParams, ...]): Original tuple of WaveParams for all subwaves
-        wave_index (int): Index of the subwave whose angle to set
-        angle_deg (float): New angle value in degrees for the selected subwave
+        wave_index (int): Index of the subwave whose parameter to set
+        parameter_deg (float): New parameter value in degrees for the selected subwave
 
     Returns:
-        tuple[WaveParams, ...]: New params tuple with only the selected subwave's angle changed
+        tuple[WaveParams, ...]: New params tuple with only the selected subwave's parameter changed
     """
     new_params = list(params)
-    new_params[wave_index] = new_params[wave_index] | {'angle': angle_deg} # type: ignore
+    new_params[wave_index] = new_params[wave_index] | {'parameter': parameter_deg} # type: ignore
     return tuple(new_params)
 
 
@@ -254,10 +253,10 @@ def worker(
     np_seed: int,
 ) -> None:
     """
-    Worker process that pulls tasks from a queue and processes all angle steps for one sample.
+    Worker process that pulls tasks from a queue and processes all parameter steps for one sample.
 
     Each worker receives a unique numpy seed so random initial phase seeds differ across processes.
-    For each task, loads the sample once, creates initial phases once, then loops over all angle
+    For each task, loads the sample once, creates initial phases once, then loops over all parameter
     sweep values running multi-start gradient descent for each.
 
     Args:
@@ -271,8 +270,8 @@ def worker(
 
     device = torch.device(f'cuda:{process_id % torch.cuda.device_count()}' if torch.cuda.is_available() else 'cpu')
 
-    # Build angle sweep values
-    angle_values = np.linspace(0, ANGLE_RANGE, NUM_ANGLE_STEPS, endpoint=False) # exclude 360 degrees
+    # Build parameter sweep values
+    parameter_values = np.linspace(0, PARAMETER_RANGE, NUM_PARAMETER_STEPS, endpoint=False) # exclude 360 degrees
 
     while True:
         task = task_queue.get()
@@ -293,15 +292,15 @@ def worker(
 
         num_phases = len(super_wave.params)
         initial_phases_list = _create_initial_phases(num_phases, NUM_STARTS, device)
-        original_angle = float(original_params[subwave_idx]['angle'])
+        original_parameter = float(original_params[subwave_idx]['parameter'])
 
-        offset_func = get_offset_func('angle')
+        offset_func = get_offset_func('parameter')
 
         full_spectrum_list = []
-        # Loop over all angle steps
-        for angle_step_idx, angle_deg in enumerate(angle_values):
-            # Set ONLY the chosen subwave's angle to the current sweep value
-            perturbed_params = _set_single_wave_angle(original_params, subwave_idx, angle_deg)
+        # Loop over all parameter steps
+        for parameter_step_idx, parameter_deg in enumerate(parameter_values):
+            # Set ONLY the chosen subwave's parameter to the current sweep value
+            perturbed_params = _set_single_wave_parameter(original_params, subwave_idx, parameter_deg)
 
             # Run multi-start gradient descent
             result = _run_multi_start(
@@ -317,9 +316,9 @@ def worker(
 
             result['sample_idx'] = sample_idx
             result['subwave_idx'] = subwave_idx
-            result['angle_step_idx'] = angle_step_idx
-            result['angle_deg'] = float(angle_deg)
-            result['original_angle'] = original_angle
+            result['parameter_step_idx'] = parameter_step_idx
+            result['parameter_deg'] = float(parameter_deg)
+            result['original_parameter'] = original_parameter
 
             full_spectrum_list.append(
                 {
@@ -329,10 +328,10 @@ def worker(
                     'phases': result['best_phases'],
                     'sample_index': sample_idx,
                     'subwave_index': subwave_idx,
-                    'angle_step_index': angle_step_idx,
-                    'angle_deg': float(angle_deg),
-                    'original_angle': original_angle,
-                    'angle_offset': (offset := offset_func(float(angle_deg), original_angle)),
+                    'parameter_step_index': parameter_step_idx,
+                    'parameter_deg': float(parameter_deg),
+                    'original_parameter': original_parameter,
+                    'parameter_offset': (offset := offset_func(float(parameter_deg), original_parameter)),
                     'wave_params': result['best_wave_params'],
                     'normalized_discretized_offset': round(offset, DIGITS),
 
@@ -340,7 +339,7 @@ def worker(
             )
         full_spectrum_list.sort(key=lambda x: x['normalized_discretized_offset'])
 
-        # Put the full spectrum list on the queue once, after all angles are done
+        # Put the full spectrum list on the queue once, after all parameters are done
         result_queue.put(full_spectrum_list)
             # result_queue.put(result)
 
@@ -349,9 +348,9 @@ def worker(
 
 def main():
     """
-    Orchestrate the Monte Carlo angle perturbation experiment.
+    Orchestrate the Monte Carlo parameter perturbation experiment.
 
-    Picks one random subwave per sample, generates tasks to sweep its angle from 0 to 360 degrees,
+    Picks one random subwave per sample, generates tasks to sweep its parameter from 0 to 360 degrees,
     dispatches them to multiprocessing workers, collects results, and saves organized output.
 
     Returns:
@@ -363,7 +362,7 @@ def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
 
     # Pre-compute all tasks: pick one random subwave per sample
-    # Each task = one (sample, subwave) pair; worker processes all angles internally
+    # Each task = one (sample, subwave) pair; worker processes all parameters internally
     all_tasks = []
     sample_subwave_map = {}  # sample_idx -> subwave_idx
     for sample_idx in range(NUM_SAMPLES):
@@ -382,10 +381,10 @@ def main():
         })
 
     total_tasks = len(all_tasks)
-    total_steps = total_tasks * NUM_ANGLE_STEPS
+    total_steps = total_tasks * NUM_PARAMETER_STEPS
     print(f"Total tasks: {total_tasks} ({NUM_SAMPLES} samples)")
-    print(f"Total steps: {total_steps} ({total_tasks} tasks × {NUM_ANGLE_STEPS} angles each)")
-    print(f"Angle sweep: 0 to 360 degrees in {NUM_ANGLE_STEPS} steps")
+    print(f"Total steps: {total_steps} ({total_tasks} tasks × {NUM_PARAMETER_STEPS} parameters each)")
+    print(f"Parameter sweep: 0 to {PARAMETER_RANGE} in {NUM_PARAMETER_STEPS} steps")
     print(f"First few sample→subwave mappings: {dict(list(sample_subwave_map.items())[:5])}")
 
     # Start workers with unique seeds
@@ -413,12 +412,12 @@ def main():
         task_queue.put(None)
 
     # Collect results: each queue item is a full_spectrum_list
-    # Only use the last item from each worker (contains all angle steps)
+    # Only use the last item from each worker (contains all parameter steps)
     print(f"Processing {total_tasks} tasks...")
     worker_results = []
     completed = 0
 
-    with tqdm(total=total_tasks, desc='Monte Carlo angle sweep') as pbar:
+    with tqdm(total=total_tasks, desc='Monte Carlo parameter sweep') as pbar:
         while completed < total_tasks:
             try:
                 spectrum_list = result_queue.get(timeout=60)
@@ -456,27 +455,27 @@ def main():
             # 'diff': entry['diff'],
             # 'superwave': entry['superwave'],
             'phases': entry['phases'],
-            'angle_offset': entry['angle_offset'],
-            'angle_deg': entry['angle_deg'],
-            'original_angle': entry['original_angle'],
+            'parameter_offset': entry['parameter_offset'],
+            'parameter_deg': entry['parameter_deg'],
+            'original_parameter': entry['original_parameter'],
             'wave_params': entry['wave_params'],
         })
         # original_superwaves[entry['sample_index']] = entry.get('_original_superwave', None)
 
     # Save results
     print("Saving results...")
-    for (sample_idx, subwave_idx), angle_buckets in buckets.items():
+    for (sample_idx, subwave_idx), parameter_buckets in buckets.items():
         folder_path = os.path.join(OUTPUT_DIR, f'sample_{sample_idx}_wave_{subwave_idx}')
         os.makedirs(folder_path, exist_ok=True)
 
         # Build summary per bucket
         bucket_summary = {}
-        for discretized_offset, entries in sorted(angle_buckets.items()):
+        for discretized_offset, entries in sorted(parameter_buckets.items()):
             bucket_summary[str(discretized_offset)] = {
                 'count': len(entries),
-                'angle_offsets': [e['angle_offset'] for e in entries],
-                'angle_deg': [e['angle_deg'] for e in entries],
-                'original_angle': [e['original_angle'] for e in entries],
+                'parameter_offsets': [e['parameter_offset'] for e in entries],
+                'parameter_deg': [e['parameter_deg'] for e in entries],
+                'original_parameter': [e['original_parameter'] for e in entries],
                 'losses': [e['loss'] for e in entries],
                 'wave_params': [e['wave_params'] for e in entries],
                 # 'phases': [e['phases'] for e in entries],
@@ -489,7 +488,7 @@ def main():
             json.dump(bucket_summary, f, indent=2)
 
         # Save diffs and superwaves per bucket
-        for discretized_offset, entries in angle_buckets.items():
+        for discretized_offset, entries in parameter_buckets.items():
             print(f'{discretized_offset}: {len(entries)} entries')
             '''
             bucket_dir = os.path.join(folder_path, f'bucket_{discretized_offset}')
@@ -509,13 +508,13 @@ def main():
     # Save global index
     global_index = {
         'num_samples': NUM_SAMPLES,
-        'num_angle_steps': NUM_ANGLE_STEPS,
+        'num_parameter_steps': NUM_PARAMETER_STEPS,
         'interval_steps': INTERVAL_STEPS,
         'total_tasks': total_tasks,
         'total_entries': len(all_entries),
-        'num_buckets': sum(len(angle_buckets) for angle_buckets in buckets.values()),
+        'num_buckets': sum(len(parameter_buckets) for parameter_buckets in buckets.values()),
         'sample_subwave_map': {str(k): v for k, v in sample_subwave_map.items()},
-        'angle_range_deg': [0.0, 360.0],
+        'parameter_range_deg': [0.0, 360.0],
         'hyperparameters': {
             'num_starts': NUM_STARTS,
             'learning_rate': LEARNING_RATE,
