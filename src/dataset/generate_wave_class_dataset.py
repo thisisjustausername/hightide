@@ -3,7 +3,7 @@ import torch
 
 from src import image_size
 from src.dataset import generate_dataset
-from src.dataset.generate_dataset import run_pipeline, WaveGenerator
+from src.dataset.generate_dataset import WaveGenerator, run_pipeline
 
 varying_parameters = {
     'amplitude': (
@@ -47,8 +47,8 @@ wavelength: tuple[tuple[int, int], tuple[int, int]], # range for small and for b
 amplitude: tuple[tuple[int, int], tuple[int, int]], # range for small and for big wave
 phase: tuple[int, int],
 period: tuple[tuple[int, int], tuple[int, int]], # range for small and for big wave
-alpha: tuple[int, int],
-num_waves: tuple[int, int],
+alpha: float,
+num_waves: int,
 time_steps: int,
 img_shape: tuple[int, int],
 to_cpu: bool,
@@ -66,8 +66,8 @@ device: torch.device | None = None
         phase = lambda *args : np.random.uniform(*phase), # allow, but ignore args
         # x either 0 or 1 indicating whether it should be a big or a small wave
         period = lambda x : np.random.uniform(*period[x]), # type: ignore
-        alpha = lambda *args : np.random.uniform(*alpha), # allow, but ignore args
-        num_waves = lambda *args : np.random.randint(*num_waves), # allow, but ignore args
+        alpha = alpha,
+        num_waves = num_waves,
         time_steps = time_steps,
         img_shape = img_shape,
         to_cpu = to_cpu,
@@ -77,17 +77,26 @@ device: torch.device | None = None
 
 generate_dataset.create_wave_generator = create_wave_generator
 
-# TODO: check hypothesis: if big waves are small enough (small, small) should be equally good compared to (big, big)
-for first, second in zip(range(2), range(2)):
-    # equal to first > second
-    if first < second:
-        continue
-    for k in varying_parameters:
-        wave_generator_config[k] = (varying_parameters[k][first], varying_parameters[k][second]) # can select wave combinations (small, small), (big, small), (big, big)
-    run_pipeline(
-        num_samples=10_000,
-        batch_size=1000,
-        wave_generator_config=wave_generator_config,
-        folder_name=f'wave_dataset_small_big/{namespacing[first]}_{namespacing[second]}',
-        base_seed=None
-    )
+pairs = [
+    (i, j)
+    for i in range(2)
+    for j in range(2)
+    if i <= j # equal to first > second
+]
+
+
+# NOTE: __main__ check necessary as multiprocessing reimports it and would run it again
+if __name__ == '__main__':
+    # TODO: check hypothesis: if big waves are small enough (small, small) should be equally good compared to (big, big)
+    for first, second in pairs:
+        for k in varying_parameters:
+            wave_generator_config[k] = (varying_parameters[k][first], varying_parameters[k][second]) # can select wave combinations (small, small), (big, small), (big, big)
+
+        print(f'{namespacing[first]}-{namespacing[second]}')
+        run_pipeline(
+            num_samples=10_000,
+            batch_size=1000,
+            wave_generator_config=wave_generator_config,
+            folder_name=f'wave_dataset_small_big/{namespacing[first]}_{namespacing[second]}',
+            base_seed=None
+        )

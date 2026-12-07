@@ -241,7 +241,7 @@ class WaveGenerator:
         num_waves: Callable[[], int] | int | None,
         time_steps: int,
         img_shape: tuple[int, int],
-        alpha: Callable[[], float] | None = None,
+        alpha: Callable[[], float] | float | None = None,
         device: torch.device | None = None,
         to_cpu: bool = False,
         to_numpy: bool = False
@@ -255,7 +255,7 @@ class WaveGenerator:
         self.amplitude: Callable[[], float] = amplitude
         self.phase: Callable[[], float] = phase
         self.period: Callable[[], float] = period
-        self.alpha: Callable[[], float] | None = alpha
+        self.alpha: Callable[[], float] | float | None = alpha
         # allow arguments but ignore them
         self.num_waves: Callable[[], int] = num_waves if callable(num_waves) else lambda *args: num_waves if num_waves is not None else None # type: ignore
         self.time_steps: int = time_steps
