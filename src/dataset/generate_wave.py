@@ -256,21 +256,24 @@ class WaveGenerator:
         self.phase: Callable[[], float] = phase
         self.period: Callable[[], float] = period
         self.alpha: Callable[[], float] | None = alpha
-        self.num_waves: Callable[[], int] = num_waves if callable(num_waves) else lambda: num_waves if num_waves is not None else None # type: ignore
+        # allow arguments but ignore them
+        self.num_waves: Callable[[], int] = num_waves if callable(num_waves) else lambda *args: num_waves if num_waves is not None else None # type: ignore
         self.time_steps: int = time_steps
         self.img_shape:tuple[int, int] = img_shape
         self.to_cpu: bool = to_cpu
         self.to_numpy: bool = to_numpy
 
-    def create(self) -> WaveParams:
+    def create(self, subwave_idx: int | None = None) -> WaveParams:
         """
         Generate an WaveParams instance for the first wave of the time series by executing the functions defined for each parameter.
 
+        Args:
+            subwave_idx (int | None): The index of the subwave to generate parameters for. This way the amount of big and small waves can be controlled.
         Returns:
             WaveParams: A WaveParams instance for the first wave of the time series.
         """
         # starting timestep is always 0
-        return WaveParams(**({k: v() if callable(v) else v for k, v in self.__dict__.items() if v is not None and k not in ['time_steps', 'num_waves', 'device', 'to_cpu', 'to_numpy']} | {'timestep': 0})) # type: ignore
+        return WaveParams(**({k: v(subwave_idx) if callable(v) else v for k, v in self.__dict__.items() if v is not None and k not in ['time_steps', 'num_waves', 'device', 'to_cpu', 'to_numpy']} | {'timestep': 0})) # type: ignore
 
     def generate_wave(self) -> tuple[WaveParams, Tensor]:
         """
@@ -297,7 +300,7 @@ class WaveGenerator:
         """
         if self.num_waves is None:
             raise ValueError("num_waves must be provided to generate a SuperWave.")
-        params: tuple[WaveParams, ...] = tuple(self.create() for _ in range(self.num_waves()))
+        params: tuple[WaveParams, ...] = tuple(self.create(subwave_idx=i) for i in range(self.num_waves()))
         return SuperWave(
             wave_params=params,
             time_steps=self.time_steps,

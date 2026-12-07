@@ -192,13 +192,13 @@ device: torch.device | None = None
     return WaveGenerator(
         resolution_px_per_km = resolution_px_per_km,
         resolution_seconds_per_time_step = resolution_seconds_per_time_step,
-        angle = lambda : np.random.uniform(*angle),
-        wavelength = lambda : np.random.uniform(*wavelength),
-        amplitude = lambda : np.random.uniform(*amplitude),
-        phase = lambda : np.random.uniform(*phase),
-        period = lambda : np.random.uniform(*period),
-        alpha = lambda : np.random.uniform(*alpha),
-        num_waves = lambda : np.random.randint(*num_waves),
+        angle = lambda *args : np.random.uniform(*angle), # allow, but ignore args
+        wavelength = lambda *args : np.random.uniform(*wavelength), # allow, but ignore args
+        amplitude = lambda *args : np.random.uniform(*amplitude), # allow, but ignore args
+        phase = lambda *args : np.random.uniform(*phase), # allow, but ignore args
+        period = lambda *args : np.random.uniform(*period), # allow, but ignore args
+        alpha = lambda *args : np.random.uniform(*alpha), # allow, but ignore args
+        num_waves = lambda *args : np.random.randint(*num_waves), # allow, but ignore args
         time_steps = time_steps,
         img_shape = img_shape,
         to_cpu = to_cpu,
@@ -232,7 +232,7 @@ def worker(
     np.random.seed(int(np_seed))
     torch.manual_seed(int(torch_seed))
     torch.cuda.set_device(device)
-    wave_generator =create_wave_generator(**(wave_generator_config | {'device': device})) # type: ignore
+    wave_generator = create_wave_generator(**(wave_generator_config | {'device': device})) # type: ignore
 
     save_queue = Queue(maxsize=1)
     errors = []
