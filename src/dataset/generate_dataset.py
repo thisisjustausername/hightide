@@ -9,6 +9,7 @@ import shutil
 import threading
 from contextlib import contextmanager
 from multiprocessing import Queue
+from pathlib import Path
 from typing import Literal, overload
 
 import numpy as np
@@ -312,7 +313,7 @@ def run_pipeline(
     base_seed: int | None = None
 ) -> None:
     output_path = os.path.join(params.dataset_base_path, folder_name)
-    os.mkdir(output_path)
+    Path(output_path).mkdir(parents=True, exist_ok=False)
 
     dataset_temp_path = os.path.join(params.dataset_base_path, '_temp')
     # keep separate to only check _temp for existence
