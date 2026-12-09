@@ -196,7 +196,7 @@ def _run_multi_start(
             loss_func=loss_func,
             initial_phases=init_phases,
             learning_rate=learning_rate,
-            early_stopping=early_stopping,
+            patience=early_stopping,
             device=device,
         )
         predictor.fit(steps=steps, verbose=False)

@@ -130,7 +130,7 @@ wave_predictor = PhasePredictor(
     loss_func=mse,
     initial_phases=None,
     learning_rate=10e-3,
-    early_stopping=None,
+    patience=None,
     device=torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 )
 

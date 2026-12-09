@@ -39,7 +39,7 @@ class PhasePredictor:
         approximated_wave: SuperWave | None = None,
         initial_phases: Tensor | None = None,
         learning_rate: float = 10e-5,
-        early_stopping: int | None = None,
+        patience: int | None = None,
         device: torch.device | None = None,
         improvement_threshold: float = 1e-6
     ):
@@ -52,7 +52,7 @@ class PhasePredictor:
             approximated_wave (SuperWave | None): An approximated wave to use the parameters from for optimization. If None, the original wave is used.
             initial_phases (Tensor | None): Initial phases for optimization. If None, initialized to zeros.
             learning_rate (float): Learning rate for the optimizer.
-            early_stopping (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
+            patience (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
             device (torch.device | None): The device to use for computation. If None, the default device is used.
         """
 
@@ -64,7 +64,7 @@ class PhasePredictor:
         self.timesteps = self.original_wave.wave_img.shape[0]
         self.img_shape: tuple[int, int] = self.original_wave.wave_img.shape[1:] # type: ignore
         self.wave_without_phase = tuple({k: v for k, v in wave.items() if k != 'phase'} for wave in self.wave.params) # use approx, and if that doesn't exist then use orig. wave
-        self.early_stopping = early_stopping
+        self.patience = patience
         self.improvement_threshold = improvement_threshold
         self.losses = []
         self.loss_func = loss_func
@@ -144,8 +144,8 @@ class PhasePredictor:
         for i in range(steps):
             loss = self.backpropagate()
             self.losses.append(loss.item())
-            # TODO: compute early_stopping cheaper maybe
-            if self.early_stopping is not None and len(self.losses) > self.early_stopping and min(self.losses[-self.early_stopping:]) > min(self.losses[:-self.early_stopping]) - self.improvement_threshold:
+            # TODO: compute patience cheaper maybe
+            if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     break
             if i % 10 == 0 and verbose:
@@ -231,7 +231,7 @@ def prediction_pipeline(
     image_shape: tuple[int, int] = (256, 256),
     loss_func: Callable[[Tensor, Tensor], Tensor] | None = None,
     learning_rate: float = 10e-3,
-    early_stopping: int = 30,
+    patience: int = 30,
     improvement_threshold: float = 1e-6,
     steps: int = 1500,
     device: torch.device | None = None,
@@ -248,7 +248,7 @@ def prediction_pipeline(
         image_shape (tuple[int, int]): The shape of the wave images.
         loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
         learning_rate (float): The learning rate for the optimizer.
-        early_stopping (int): The number of steps to wait for improvement before stopping early.
+        patience (int): The number of steps to wait for improvement before stopping early.
         improvement_threshold (float): The minimum improvement in loss required to continue optimization.
         steps (int): The maximum number of optimization steps to perform.
         device (torch.device | None): The device to use for computation. If None, the default device is used.
@@ -287,7 +287,7 @@ def prediction_pipeline(
         loss_func=loss_func,
         initial_phases=initial_phases,
         learning_rate=learning_rate,
-        early_stopping=early_stopping,
+        patience=patience,
         improvement_threshold=improvement_threshold,
         device=device
     )
@@ -331,7 +331,7 @@ def prediction_pipeline(
                 'time_steps': actual_time_steps,
                 'image_shape': list(actual_image_shape),
                 'learning_rate': learning_rate,
-                'early_stopping': early_stopping,
+                'patience': patience,
                 'steps': steps,
                 'actual_steps': actual_steps,
                 'number_of_waves': len(super_wave.params),
@@ -387,11 +387,11 @@ if __name__ == '__main__':
             image_shape=(256, 256),
             loss_func=mse,
             learning_rate=10e-3,
-            early_stopping=30,
+            patience=30,
             improvement_threshold=1e-10,
             steps=2000,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
-            verbose=False,
+            verbose=True,
             dataset_folder='wave_dataset_2',
             batch_size=BATCH_SIZE
         )

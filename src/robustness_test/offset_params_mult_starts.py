@@ -124,7 +124,7 @@ for initial_phases in tqdm(initial_phases_list):
         loss_func=loss_func,
         initial_phases=initial_phases,
         learning_rate=learning_rate,
-        early_stopping=early_stopping,
+        patience=early_stopping,
         device=device
     )
 
