@@ -1,3 +1,5 @@
+raise DeprecationWarning("This file is deprecated. Use `src/generate_dataset.py` instead.")
+
 import multiprocessing
 import os
 import pickle
