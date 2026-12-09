@@ -9,7 +9,7 @@ import math
 import os
 from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, overload
-
+import numpy as np
 import torch
 from PIL import Image
 from torch import Tensor
@@ -123,7 +123,7 @@ class SuperWave:
         params (tuple[WaveParams, ...]): A tuple of WaveParams objects to generate the overlapping waves.
         time_steps (int): The number of time steps for the wave series.
         image_shape (tuple[int, int]): The shape of the generated wave images.
-        wave_img (Tensor): The generated wave tensor.
+        wave_img (Tensor | np.ndarray): The generated wave tensor.
     """
     def __init__(
         self,
@@ -148,7 +148,7 @@ class SuperWave:
         self.params = tuple(i | {'timestep': 0, 'img_shape': image_shape} for i in wave_params) # set timestep to 0, image_shape to image_shape
         self.time_steps = time_steps
         self.image_shape = image_shape
-        self.wave_img: Tensor = torch.stack(
+        self.wave_img: Tensor | np.ndarray = torch.stack(
             [
                 torch.stack(
                     [
@@ -172,7 +172,7 @@ class SuperWave:
             folder_path (str): The folder path to save the image series to.
         """
         os.makedirs(folder_path, exist_ok=True)
-        for index, image in enumerate(wave_series_to_imgs(self.wave_img, scale='normalize', match_range=None)):
+        for index, image in enumerate(wave_series_to_imgs(self.wave_img, scale='normalize', match_range=None)): # type: ignore
             image.save(os.path.join(folder_path, str(index) + '.png'))
 
     @property
@@ -236,7 +236,7 @@ class WaveGenerator:
         angle: Callable[[], float],
         wavelength: Callable[[], float],
         amplitude: Callable[[], float],
-        phase: Callable[[], float],
+        phase: Callable[[None | float], float],
         period: Callable[[], float],
         num_waves: Callable[[], int] | int | None,
         time_steps: int,
@@ -253,7 +253,7 @@ class WaveGenerator:
         self.angle: Callable[[], float] = angle
         self.wavelength: Callable[[], float] = wavelength
         self.amplitude: Callable[[], float] = amplitude
-        self.phase: Callable[[], float] = phase
+        self.phase: Callable[[None | float], float] = phase
         self.period: Callable[[], float] = period
         self.alpha: Callable[[], float] | float | None = alpha
         # allow arguments but ignore them
