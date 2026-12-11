@@ -4,3 +4,5 @@ venv/
 datasets
 screenlog.*
 .vscode/
+paper/main.synctex.gz
+paper/build/
