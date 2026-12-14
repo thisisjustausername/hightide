@@ -104,7 +104,7 @@ class PhasePredictor:
         Returns:
             Tensor: The computed difference as image.
         """
-        return self.original_wave.wave_img - self.generate_super_wave(self.phases).wave_img
+        return self.original_wave.wave_img - self.generate_super_wave(self.phases).wave_img # type: ignore
 
     def loss(self, phases: Tensor | Parameter) -> Tensor:
         """
@@ -115,7 +115,7 @@ class PhasePredictor:
         Returns:
             Tensor: The computed loss value.
         """
-        return self.loss_func(self.generate_super_wave(phases).wave_img, self.original_wave.wave_img)
+        return self.loss_func(self.generate_super_wave(phases).wave_img, self.original_wave.wave_img) # type: ignore
 
     def backpropagate(self) -> Tensor:
         """
@@ -130,7 +130,7 @@ class PhasePredictor:
         self.optimizer.step()
         return loss
 
-    def fit(self, steps: int = 200, verbose: bool = True) -> np.ndarray:
+    def fit(self, steps: int = 200, verbose: bool = True) -> tuple[np.ndarray, bool]:
         """
         Fit the model to the target wave by optimizing the phase parameter.
 
@@ -141,16 +141,18 @@ class PhasePredictor:
             float: The optimized phase value after fitting.
         """
         self.losses = []
+        early_stopping = False
         for i in range(steps):
             loss = self.backpropagate()
             self.losses.append(loss.item())
             # TODO: compute patience cheaper maybe
             if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
+                    early_stopping = True
                     break
             if i % 10 == 0 and verbose:
                 print(f'Step {i:<5} | Loss = {loss.item():<10.6e} | Phases = {self.phases.detach().cpu().numpy().tolist()}')
-        return self.phases.detach().cpu().numpy()
+        return self.phases.detach().cpu().numpy(), early_stopping
 
     def generate_predicted_wave(self) -> SuperWave:
         """
@@ -176,7 +178,8 @@ def load_sample(
     dataset_folder: str,
     batch_size: int,
     item: int,
-    device: torch.device | None = None
+    device: torch.device | None = None,
+    set_global_params: dict[str, int | tuple[int, int] | float] | None = None
 ) -> tuple[SuperWave, tuple[WaveParams, ...]]:
     """
     Load a single sample from the new batch-based HuggingFace dataset format.
@@ -186,14 +189,19 @@ def load_sample(
     Each batch is a HuggingFace Dataset saved via save_to_disk().
 
     Args:
-        dataset_folder: Name of the dataset folder (e.g. 'wave_dataset_2')
-        batch_size: Number of samples per batch
-        item: Global sample index
-        device: Device to load the tensor on
-
+        dataset_folder (str): Name of the dataset folder (e.g. 'wave_dataset_2')
+        batch_size (int): Number of samples per batch
+        item (int): Global sample index
+        device (torch.device | None): Device to load the tensor on
+        set_global_params (dict[str, int | tuple[int, int] | float]): Optional dictionary to override global parameters for the loaded sample. Allowed keys are:
+    Raises:
+        ValueError: If set_global_params contains keys other than the allowed ones.
     Returns:
         Tuple of (SuperWave, tuple of WaveParams)
     """
+    if set_global_params is not None and any(i not in ['resolution_px_per_km', 'resolution_seconds_per_time_step', 'img_shape', 'timestep', 'alpha'] for i in set_global_params):
+            raise ValueError(f"set_global_params must only contain keys: 'resolution_px_per_km', 'resolution_seconds_per_time_step', 'img_shape', 'timestep', 'alpha'. Got: {set_global_params.keys()}")
+
     batch_index = item // batch_size
     row_index = item % batch_size
     batch_path = os.path.join(params.dataset_base_path, dataset_folder, f'batch_{batch_index}')
@@ -206,7 +214,11 @@ def load_sample(
 
     # Extract params: new format stores as list of dicts (no timestep/img_shape)
     raw_params = sample['params']
-    wave_params = tuple(WaveParams(**{k: v for k, v in p.items()}) for p in raw_params)
+    # explicit check uses single check only
+    if set_global_params is not None:
+        wave_params = tuple(WaveParams(**(p | set_global_params)) for p in raw_params) # type: ignore
+    else:
+        wave_params = tuple(WaveParams(**{k: v for k, v in p.items()}) for p in raw_params) # type: ignore
 
     time_steps: int = int(sample['time_steps'])
     image_shape: tuple[int, int] = tuple(int(x) for x in sample['image_shape']) # type: ignore
@@ -313,7 +325,7 @@ def prediction_pipeline(
     with torch.no_grad():
         final_loss = wave_predictor.loss(wave_predictor.phases).item() # recompute, since not done after last step of optimizer
         diff = wave_predictor.difference().cpu()
-        pred_wave = wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu()
+        pred_wave = wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu() # type: ignore
 
     # Compute actual steps taken (may be less with early stopping)
     actual_steps = len(wave_predictor.losses)
