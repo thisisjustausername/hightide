@@ -23,7 +23,7 @@ from torch import Tensor
 from tqdm import tqdm
 
 import src.robustness_test.monte_carlo.parameters as params
-from src.dataset.generate_wave import SuperWave, WaveParams
+from src.dataset.generate_wave import SuperWave, WaveParams, wave_params_to_tensor_types
 from src.loss_funcs import mse
 from src.phase_predictor.phase_predictor import PhasePredictor, load_sample
 from src.robustness_test.monte_carlo.analysis import (
@@ -115,7 +115,7 @@ def multi_start_optimization(
                 'loss': c['loss'],
                 'phases': c['phases'].tolist(),
                 'phase_errors': np.abs(phase_offset_func(c['phases'], true_phases)).tolist(),
-                'wave_params': predictor.wave_params_for(c['phases']),
+                'wave_params': predictor.wave_params_for(c['phases'], c['trainable_params']),
             } for k, c in enumerate(checkpoints)]
 
             # multi-start run of the zero init = first `steps` steps of the single start
@@ -146,6 +146,7 @@ def single_start(super_wave: SuperWave,
     patience: int | None,
     steps: int,
     device: torch.device,
+    optimize_additional: dict[str, float] | None = None
     ) -> dict:
     """
     Run single-start gradient descent.
@@ -160,12 +161,14 @@ def single_start(super_wave: SuperWave,
         patience (int | None): Patience steps before stopping on no improvement
         steps (int): Maximum number of optimization steps per multi-start run
         device (torch.device): Torch device for computation
+        optimize_additional (dict[str, float] | None): Dictionary of additional parameters to optimize with their learning rates. Keys are parameter names, values are learning rates.
 
     Returns:
         dict:
     """
+
     approx_wave = SuperWave(
-        wave_params=perturbed_params,
+        wave_params=perturbed_params if optimize_additional is None else tuple(wave_params_to_tensor_types(i) for i in perturbed_params),
         time_steps=super_wave.time_steps,
         image_shape=super_wave.image_shape,
     )
@@ -182,6 +185,7 @@ def single_start(super_wave: SuperWave,
         improvement_threshold=improvement_threshold,
         patience=patience,
         device=device,
+        optimize_additional=optimize_additional
     )
 
     final_phases, early_stopping = predictor.fit(steps=steps, verbose=False, checkpoint_every=steps)
@@ -194,6 +198,7 @@ def single_start(super_wave: SuperWave,
         'true_phases': true_phases.tolist(),
         'phase_errors': np.abs(phase_offset_func(final_phases, true_phases)).tolist(),
         'losses': losses,
+        'final_wave_params': predictor.predicted_wave_params,
     }
 
 
@@ -212,7 +217,13 @@ def _runs_for_starts(all_runs: list[dict[str, Any]], i: int) -> list[dict[str, A
 
 
 
-def sweep_sample(sample_idx: int, subwave_idx: int, device: torch.device) -> list[dict[str, Any]]:
+def sweep_sample(
+    sample_idx: int,
+    subwave_idx: int,
+    device: torch.device,
+    use_multistart: bool = True,
+    optimize_additional: dict[str, float] | None = None
+) -> list[dict[str, Any]]:
     """
     Sweep PERTURBED_PARAM of one subwave over all PERTURBATION_OFFSETS (negative to positive).
 
@@ -223,7 +234,8 @@ def sweep_sample(sample_idx: int, subwave_idx: int, device: torch.device) -> lis
         sample_idx (int): Index of the sample in the dataset
         subwave_idx (int): Index of the subwave whose parameter gets perturbed
         device (torch.device): Torch device for computation
-
+        use_multistart (bool): Whether to use multi-start optimization or single-start optimization
+        optimize_additional (dict[str, float] | None): Dictionary of additional parameters to optimize with their learning rates. Keys are parameter names, values are learning rates.
     Returns:
         list[dict[str, Any]]: One entry per offset, in ascending offset order
     """
@@ -235,7 +247,6 @@ def sweep_sample(sample_idx: int, subwave_idx: int, device: torch.device) -> lis
         set_global_params=params.GLOBAL_WAVE_PARAMS
     )
 
-    initial_phases_list = _create_initial_phases(len(super_wave.params), params.NUM_STARTS, device)
     original_value = float(original_params[subwave_idx][params.PERTURBED_PARAM])
     offset_func = get_offset_func(params.PERTURBED_PARAM)
 
@@ -244,19 +255,21 @@ def sweep_sample(sample_idx: int, subwave_idx: int, device: torch.device) -> lis
         perturbed_value = original_value + float(offset)
         perturbed_params = _set_single_wave_parameter(original_params, subwave_idx, params.PERTURBED_PARAM, perturbed_value)
 
-        result = multi_start_optimization(
-            super_wave=super_wave,
-            perturbed_params=perturbed_params,
-            initial_phases_list=initial_phases_list,
-            loss_func=mse,
-            learning_rate=params.LEARNING_RATE,
-            improvement_threshold=params.IMPROVEMENT_THRESHOLD,
-            patience=params.PATIENCE,
-            steps=params.OPT_STEPS,
-            device=device,
-        )
+        kwargs = {
+            'super_wave': super_wave,
+            'perturbed_params': perturbed_params,
+            ('initial_phases_list' if use_multistart else 'initial_phases'): _create_initial_phases(len(super_wave.params), params.NUM_STARTS, device) if use_multistart else torch.full((len(super_wave.params),), 0.0, dtype=torch.float64),
+            'loss_func': mse,
+            'learning_rate': params.LEARNING_RATE,
+            'improvement_threshold': params.IMPROVEMENT_THRESHOLD,
+            'patience': params.PATIENCE,
+            'steps': params.OPT_STEPS,
+            'device': device,
+            'optimize_additional': optimize_additional
+        }
+        result = multi_start_optimization(**kwargs) if use_multistart else single_start(**kwargs)
 
-        entries.append({
+        diction = {
             'sample_index': sample_idx,
             'subwave_index': subwave_idx,
             'step_index': step_idx,
@@ -265,17 +278,27 @@ def sweep_sample(sample_idx: int, subwave_idx: int, device: torch.device) -> lis
             'original_value': original_value,
             'perturbed_value': perturbed_value,
             'normalized_offset': offset_func(perturbed_value, original_value),
-            'original_wave_params': original_params,
-
+            'original_wave_params': original_params
+        }
+        if use_multistart:
+            diction = diction | {
+                'single_init_loss': (first := result['single_start_checkpoints'][0])['loss'],
+                'single_init_phases': first['phases'],
+                'single_init_phase_errors': first['phase_errors'],
+                'single_init_wave_params': first['wave_params'],
+                'single_start_checkpoints': result['single_start_checkpoints'],
+                'all_runs': result['all_runs']
             # single start with the same amount of steps as one multi-start run
-            'single_init_loss': (first := result['single_start_checkpoints'][0])['loss'],
-            'single_init_phases': first['phases'],
-            'single_init_phase_errors': first['phase_errors'],
-            'single_init_wave_params': first['wave_params'],
-            'single_start_checkpoints': result['single_start_checkpoints'],
-            'all_runs': result['all_runs'],
-            # TODO: check, whether multi_start_improved really is correct that way: cheaper but more error prone
-        })
+            }
+        else:
+            diction = diction | {
+                'final_loss': result['final_loss'],
+                'final_phases': result['final_phases'],
+                'phase_errors': result['phase_errors'],
+                'losses': result['losses'],
+                'final_wave_params': result['final_wave_params']
+            }
+        entries.append(diction)
 
     return entries
 

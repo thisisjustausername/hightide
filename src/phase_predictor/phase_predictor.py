@@ -16,8 +16,13 @@ from torch import Tensor
 from torch.nn import Parameter
 
 import src.parameters as params
+import src.robustness_test.monte_carlo.parameters as local_params
 from datasets import Dataset
-from src.dataset.generate_wave import SuperWave, WaveParams, wave_series_to_imgs
+from src.dataset.generate_wave import (
+    SuperWave,
+    WaveParams,
+    wave_series_to_imgs,
+)
 
 
 class PhasePredictor:
@@ -41,7 +46,8 @@ class PhasePredictor:
         learning_rate: float = 10e-5,
         patience: int | None = None,
         device: torch.device | None = None,
-        improvement_threshold: float = 1e-6
+        improvement_threshold: float = 1e-6,
+        optimize_additional: dict[str, float] | None = None,
     ):
         """
         Initialize the PhasePredictor with the original wave, loss function, and optimization parameters.
@@ -54,7 +60,16 @@ class PhasePredictor:
             learning_rate (float): Learning rate for the optimizer.
             patience (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
             device (torch.device | None): The device to use for computation. If None, the default device is used.
+            improvement_threshold (float): The threshold for improvement in the loss function.
+            optimize_additional (dict[str, float] | None): Additional parameters to optimize. If None, no additional parameters are optimized. Floats are the learning rates.
         """
+        valid_keys = set(WaveParams.__annotations__.keys()).difference(local_params.TRULY_GLOBAL_PARAMS.keys())
+        if optimize_additional is not None and set(optimize_additional.keys()).difference(valid_keys):
+            raise ValueError(f"optimize_additional must only contain keys: {valid_keys}. Hence, invalid keys are: {set(optimize_additional.keys()).difference(valid_keys)}")
+        optimize_additional = dict(optimize_additional) if optimize_additional is not None else {} # copy to not mutate the caller's dict
+        optimize_additional['phase'] = learning_rate
+
+        self.excluded = optimize_additional.keys()
 
         self.device = device if device is not None else torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
@@ -63,7 +78,7 @@ class PhasePredictor:
 
         self.timesteps = self.original_wave.wave_img.shape[0]
         self.img_shape: tuple[int, int] = self.original_wave.wave_img.shape[1:] # type: ignore
-        self.wave_without_phase = tuple({k: v for k, v in wave.items() if k != 'phase'} for wave in self.wave.params) # use approx, and if that doesn't exist then use orig. wave
+        self.wave_without_phase = tuple({k: v for k, v in wave.items() if k not in self.excluded} for wave in self.wave.params) # use approx, and if that doesn't exist then use orig. wave
         self.patience = patience
         self.improvement_threshold = improvement_threshold
         self.losses = []
@@ -75,9 +90,22 @@ class PhasePredictor:
             raise ValueError(f"Length of initial_phases ({len(initial_phases)}) must match the number of waves ({len(self.original_wave.params)}).")
 
         initial_phases = initial_phases if initial_phases is not None else torch.zeros(len(self.original_wave.params), dtype=torch.float32)
-        self.phases = Parameter(initial_phases.to(device=self.device, dtype=torch.float32))
-        self.optimizer = torch.optim.Adam([self.phases], lr=learning_rate)
+        # self.phases = Parameter(initial_phases.to(device=self.device, dtype=torch.float32))
+        self.trainable_params = {key: Parameter(torch.tensor([wave.get(key, torch.nan) for wave in self.wave.params], dtype=torch.float32, device=self.device)) for key in self.excluded}
+        self.trainable_params['phase'] = Parameter(initial_phases.to(device=self.device, dtype=torch.float32))
+        self.optimizer = torch.optim.Adam(
+            [{'params': [p], 'lr': optimize_additional[k]} for k, p in self.trainable_params.items()]
+        )
 
+    @property
+    def phases(self) -> Parameter:
+        """
+        Get the phase parameter as a torch.nn.Parameter.
+
+        Returns:
+            Parameter: The phase parameter.
+        """
+        return self.trainable_params['phase']
 
     def generate_super_wave(self, phases: Tensor) -> SuperWave:
         """
@@ -88,12 +116,26 @@ class PhasePredictor:
         Returns:
             Tensor: The generated wave as a tensor.
         """
+        trainable = self.trainable_params | {'phase': phases}
         return SuperWave(
-            wave_params=tuple(WaveParams(wp | {'phase': p}) for wp, p in zip(self.wave_without_phase, phases)), # type: ignore
+            wave_params=tuple(
+                WaveParams(**(wp | {k: t[j] for k, t in trainable.items()})) # type: ignore
+                for j, wp in enumerate(self.wave_without_phase)
+            ), # type: ignore
             time_steps=self.timesteps,
             image_shape=self.img_shape,
             device=self.device
         )
+
+    @property
+    def predicted_wave(self) -> SuperWave:
+        """
+        Generate a wave using the optimized phase parameters and the parameters of the approximated wave if it exists otherwise the parameters of the original wave.
+
+        Returns:
+            SuperWave: The predicted wave as a SuperWave object.
+        """
+        return self.generate_super_wave(self.phases.detach())
 
     def difference(self) -> Tensor:
         """
@@ -130,29 +172,53 @@ class PhasePredictor:
         self.optimizer.step()
         return loss
 
-    def fit(self, steps: int = 200, verbose: bool = True) -> tuple[np.ndarray, bool]:
+    def _checkpoint(self, step: int) -> None:
+        """
+        Save the loss, phases and all trainable parameters after the given amount of optimization steps to self.checkpoints.
+
+        Args:
+            step (int): Number of optimization steps done so far.
+        """
+        with torch.no_grad():
+            loss = self.loss(self.phases).item()
+        self.checkpoints.append({
+            'step': step,
+            'loss': loss,
+            # copy, since on cpu .numpy() shares memory with the parameter, which the optimizer updates in place
+            'phases': self.phases.detach().cpu().numpy().copy(),
+            'trainable_params': {k: t.detach().cpu().numpy().copy() for k, t in self.trainable_params.items()},
+        })
+
+    def fit(self, steps: int = 200, verbose: bool = True, checkpoint_every: int | None = None) -> tuple[np.ndarray, bool]:
         """
         Fit the model to the target wave by optimizing the phase parameter.
 
         Args:
             steps (int): Number of optimization steps to perform.
             verbose (bool): Whether to print information during fitting.
+            checkpoint_every (int | None): If set, save loss and phases after every checkpoint_every steps to self.checkpoints.
+                On early stopping the final state is saved as the last checkpoint.
         Returns:
-            float: The optimized phase value after fitting.
+            tuple[np.ndarray, bool]: The optimized phase values after fitting and whether early stopping was actively used.
         """
         self.losses = []
+        self.checkpoints = []
         early_stopping = False
         for i in range(steps):
             loss = self.backpropagate()
             self.losses.append(loss.item())
+            if checkpoint_every is not None and (i + 1) % checkpoint_every == 0:
+                self._checkpoint(i + 1)
             # TODO: compute patience cheaper maybe
             if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     early_stopping = True
+                    if checkpoint_every is not None and (i + 1) % checkpoint_every != 0:
+                        self._checkpoint(i + 1)
                     break
             if i % 10 == 0 and verbose:
                 print(f'Step {i:<5} | Loss = {loss.item():<10.6e} | Phases = {self.phases.detach().cpu().numpy().tolist()}')
-        return self.phases.detach().cpu().numpy(), early_stopping
+        return self.phases.detach().cpu().numpy().copy(), early_stopping
 
     def generate_predicted_wave(self) -> SuperWave:
         """
@@ -171,7 +237,25 @@ class PhasePredictor:
         Returns:
             tuple[WaveParams, ...]: The predicted wave parameters.
         """
-        return tuple(WaveParams(**(wp | {'phase': float(p)})) for wp, p in zip(self.wave_without_phase, self.phases.detach().cpu().numpy())) # type: ignore
+        return self.wave_params_for(self.phases.detach().cpu().numpy())
+
+    def wave_params_for(self, phases: np.ndarray, trainable_params: dict[str, np.ndarray] | None = None) -> tuple[WaveParams, ...]:
+        """
+        Get the wave parameters of the approximated wave with the given phases and trainable parameters.
+
+        Args:
+            phases (np.ndarray): The phases to insert into the wave parameters.
+            trainable_params (dict[str, np.ndarray] | None): Values of the additionally optimized parameters (e.g. from a checkpoint). If None, the current values are used.
+        Returns:
+            tuple[WaveParams, ...]: The wave parameters with the given phases and trainable parameters.
+        """
+        if trainable_params is None:
+            trainable_params = {k: t.detach().cpu().numpy() for k, t in self.trainable_params.items()}
+        values = trainable_params | {'phase': phases}
+        return tuple(
+            WaveParams(**(wp | {k: float(v[j]) for k, v in values.items()})) # type: ignore
+            for j, wp in enumerate(self.wave_without_phase)
+        ) # type: ignore
 
 
 def load_sample(
@@ -216,9 +300,9 @@ def load_sample(
     raw_params = sample['params']
     # explicit check uses single check only
     if set_global_params is not None:
-        wave_params = tuple(WaveParams(**(p | set_global_params)) for p in raw_params) # type: ignore
+        wave_params = tuple(WaveParams(**(p | set_global_params)) for p in raw_params)
     else:
-        wave_params = tuple(WaveParams(**{k: v for k, v in p.items()}) for p in raw_params) # type: ignore
+        wave_params = tuple(WaveParams(**{k: v for k, v in p.items()}) for p in raw_params)
 
     time_steps: int = int(sample['time_steps'])
     image_shape: tuple[int, int] = tuple(int(x) for x in sample['image_shape']) # type: ignore
@@ -316,11 +400,7 @@ def prediction_pipeline(
 
     # save the results
     with open(os.path.join(base_path, 'predicted_params.pkl'), 'wb') as f:
-        pickle.dump(
-            tuple(
-                WaveParams(**(wp | {'phase': float(p)})) for wp, p in zip(wave_predictor.wave_without_phase, wave_predictor.phases.detach().cpu().numpy()) # type: ignore
-            ), f
-        )
+        pickle.dump(wave_predictor.predicted_wave_params, f)
 
     with torch.no_grad():
         final_loss = wave_predictor.loss(wave_predictor.phases).item() # recompute, since not done after last step of optimizer

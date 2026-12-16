@@ -9,6 +9,7 @@ import math
 import os
 from collections.abc import Callable
 from typing import Literal, NotRequired, TypedDict, overload
+
 import numpy as np
 import torch
 from PIL import Image
@@ -19,8 +20,15 @@ from src import image_size
 
 # from src.dataset.masks import PerlinNoise
 
-
+@overload
 def _wavevector(angle_math: float, wavelength: float) -> tuple[float, float]:
+    """Backwards compatability, DO NOT USE FOR GD OVER ANGLE, WAVELENGTH"""
+
+@overload
+def _wavevector(angle_math: Tensor, wavelength: Tensor) -> tuple[Tensor, Tensor]:
+    """Use for GD on angle or wavelength"""
+
+def _wavevector(angle_math: Tensor | float, wavelength: Tensor | float) -> tuple[Tensor, Tensor] | tuple[float, float]:
     """
     Calculate wave vector based on polar coordinates (Differentiable).
 
@@ -30,9 +38,12 @@ def _wavevector(angle_math: float, wavelength: float) -> tuple[float, float]:
     Returns:
         tuple[float, float]: Wave vector (Differentiable).
     """
+    args = locals().values()
+    use_torch = all(isinstance(i, (Tensor)) for i in args)
+    # print(f"Using {'torch' if use_torch else 'math'} for wavevector calculation.")
     angle_math = angle_math - 90
-    pre = 2 * math.pi / wavelength
-    return (pre * math.cos(math.pi / 180 * angle_math), pre * math.sin(math.pi / 180 * angle_math))
+    pre = 2 * (torch if use_torch else math).pi / wavelength
+    return (pre * (torch if use_torch else math).cos((torch if use_torch else math).pi / 180 * angle_math), pre * (torch if use_torch else math).sin((torch if use_torch else math).pi / 180 * angle_math)) # type: ignore
 
 
 def _get_current_phase(phase: float, period: float, timestep: float = 0) -> float:
@@ -46,7 +57,7 @@ def _get_current_phase(phase: float, period: float, timestep: float = 0) -> floa
     Returns:
         float: Current phase (Differentiable).
     """
-    return phase + (timestep / period * 2 * math.pi)
+    return phase + (timestep / period * 2 * torch.pi)
 
 
 def generate_wave(
@@ -112,6 +123,12 @@ class WaveParams(TypedDict):
     img_shape: NotRequired[tuple[int, int]]
     timestep: NotRequired[int]
     alpha: NotRequired[float]
+
+def wave_params_to_tensor_types(wave_params: WaveParams) -> WaveParams:
+    """
+    Convert WaveParams values to tensor types for backpropagation.
+    """
+    return WaveParams(**{k: torch.tensor(v, dtype=torch.float32) if isinstance(v, (int, float)) else v for k, v in wave_params.items()}) # type: ignore
 
 
 class SuperWave:
