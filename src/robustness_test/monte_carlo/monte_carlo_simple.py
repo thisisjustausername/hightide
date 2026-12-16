@@ -222,7 +222,10 @@ def sweep_sample(
     subwave_idx: int,
     device: torch.device,
     use_multistart: bool = True,
-    optimize_additional: dict[str, float] | None = None
+    optimize_additional: dict[str, float] | None = None,
+    perturbed_param: str = params.PERTURBED_PARAM,
+    perturbation_interval: tuple[float, float] = params.PERTURBATION_INTERVAL,
+    perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE,
 ) -> list[dict[str, Any]]:
     """
     Sweep PERTURBED_PARAM of one subwave over all PERTURBATION_OFFSETS (negative to positive).
@@ -236,6 +239,9 @@ def sweep_sample(
         device (torch.device): Torch device for computation
         use_multistart (bool): Whether to use multi-start optimization or single-start optimization
         optimize_additional (dict[str, float] | None): Dictionary of additional parameters to optimize with their learning rates. Keys are parameter names, values are learning rates.
+        perturbed_param (str): The parameter of the subwave to perturb.
+        perturbation_interval (tuple[float, float]): The interval of perturbations to sweep.
+        perturbation_interval_step_size (float): The step size of the perturbation interval.
     Returns:
         list[dict[str, Any]]: One entry per offset, in ascending offset order
     """
@@ -247,13 +253,13 @@ def sweep_sample(
         set_global_params=params.GLOBAL_WAVE_PARAMS
     )
 
-    original_value = float(original_params[subwave_idx][params.PERTURBED_PARAM])
-    offset_func = get_offset_func(params.PERTURBED_PARAM)
+    original_value = float(original_params[subwave_idx][perturbed_param])
+    offset_func = get_offset_func(perturbed_param)
 
     entries = []
-    for step_idx, offset in enumerate(params.PERTURBATION_OFFSETS):
+    for step_idx, offset in enumerate(params.perturbation_offsets(perturbation_interval, perturbation_interval_step_size)):
         perturbed_value = original_value + float(offset)
-        perturbed_params = _set_single_wave_parameter(original_params, subwave_idx, params.PERTURBED_PARAM, perturbed_value)
+        perturbed_params = _set_single_wave_parameter(original_params, subwave_idx, perturbed_param, perturbed_value)
 
         kwargs = {
             'super_wave': super_wave,
@@ -395,9 +401,9 @@ def main():
         )
         sample_subwave_map[sample_idx] = int(np.random.randint(0, len(original_params)))
 
-    num_offsets = len(params.PERTURBATION_OFFSETS)
+    num_offsets = len(params.perturbation_offsets())
     print(f"Samples: {params.NUM_SAMPLES}, offsets per sample: {num_offsets}, total steps: {params.NUM_SAMPLES * num_offsets}")
-    print(f"Perturbing '{params.PERTURBED_PARAM}' by offsets {params.PERTURBATION_OFFSETS.tolist()}")
+    print(f"Perturbing '{params.PERTURBED_PARAM}' by offsets {params.perturbation_offsets().tolist()}")
     print(f"First few sample→subwave mappings: {dict(list(sample_subwave_map.items())[:5])}")
 
     # Run the sweeps sequentially

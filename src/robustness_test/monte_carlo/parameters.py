@@ -1,5 +1,6 @@
 
 import numpy as np
+
 from src import image_size
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -37,10 +38,28 @@ PATIENCE = 30
 INTERVAL_STEPS_SIZE = 2
 #######################################################################################################################################################
 
-PERTURBATION_OFFSETS = np.concatenate([
-    -np.arange(INTERVAL_STEPS_SIZE, - PERTURBATION_INTERVAL[0] + (half_step := INTERVAL_STEPS_SIZE / 2), INTERVAL_STEPS_SIZE)[::-1],
-    np.arange(0, PERTURBATION_INTERVAL[1] + half_step, INTERVAL_STEPS_SIZE),
-])
+# PERTURBATION_OFFSETS = np.concatenate([
+#     -np.arange(INTERVAL_STEPS_SIZE, - PERTURBATION_INTERVAL[0] + (half_step := INTERVAL_STEPS_SIZE / 2), INTERVAL_STEPS_SIZE)[::-1],
+#     np.arange(0, PERTURBATION_INTERVAL[1] + half_step, INTERVAL_STEPS_SIZE),
+# ])
+
+
+def perturbation_offsets(perturbation_interval: tuple[float, float] = PERTURBATION_INTERVAL,
+                         interval_steps_size: float = INTERVAL_STEPS_SIZE) -> np.ndarray:
+    """
+    Generate an array of perturbation offsets based on the specified interval and step size.
+
+    Args:
+        perturbation_interval (tuple[float, float]): The interval of perturbations to sweep.
+        interval_steps_size (float): The step size of the perturbation interval.
+
+    Returns:
+        np.ndarray: An array of perturbation offsets.
+    """
+    return np.concatenate([
+        -np.arange(interval_steps_size, - perturbation_interval[0] + (half_step := interval_steps_size / 2), interval_steps_size)[::-1],
+        np.arange(0, perturbation_interval[1] + half_step, interval_steps_size)
+    ])
 
 
 TRULY_GLOBAL_PARAMS = {

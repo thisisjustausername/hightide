@@ -80,13 +80,21 @@ def organize_results(results: dict[tuple[int, int], list[dict[str, Any]]]) -> di
     return dict(offsets)
 
 
-def main():
+def main(
+    perturbed_param: str = params.PERTURBED_PARAM,
+    perturbation_interval: tuple[float, float] = params.PERTURBATION_INTERVAL,
+    perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE
+) -> None:
     """
     Orchestrate the Monte Carlo parameter perturbation experiment.
 
     Picks one random subwave per sample, sweeps its PERTURBED_PARAM over all offsets in
     PERTURBATION_INTERVAL sequentially, and saves the results.
 
+    Args:
+        perturbed_param: The parameter of the subwave to perturb.
+        perturbation_interval: The interval of perturbations to sweep.
+        perturbation_interval_step_size: The step size of the perturbation interval.
     Returns:
         None
     """
@@ -109,9 +117,9 @@ def main():
         )
         sample_subwave_map[sample_idx] = int(np.random.randint(0, len(original_params)))
 
-    num_offsets = len(params.PERTURBATION_OFFSETS)
+    num_offsets = len(params.perturbation_offsets(perturbation_interval, perturbation_interval_step_size))
     print(f"Samples: {params.NUM_SAMPLES}, offsets per sample: {num_offsets}, total steps: {params.NUM_SAMPLES * num_offsets}")
-    print(f"Perturbing '{params.PERTURBED_PARAM}' by offsets {params.PERTURBATION_OFFSETS.tolist()}")
+    print(f"Perturbing '{perturbed_param}' by offsets {params.perturbation_offsets(perturbation_interval, perturbation_interval_step_size).tolist()}")
     print(f"First few sample→subwave mappings: {dict(list(sample_subwave_map.items())[:5])}")
 
     # Run the sweeps sequentially
@@ -131,14 +139,17 @@ def main():
             subwave_idx,
             device,
             use_multistart=False,
-            optimize_additional=optimize_additional
+            optimize_additional=optimize_additional,
+            perturbed_param=perturbed_param,
+            perturbation_interval=perturbation_interval,
+            perturbation_interval_step_size=perturbation_interval_step_size
         )
 
     # Change results from results per wave to results per offset
     offset_results = organize_results(results)
 
     # don't overwrite the multi-start results
-    output_dir = os.path.join(params.OUTPUT_DIR, 'all_backpropagation')
+    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}')
     os.makedirs(output_dir, exist_ok=True)
 
     # Statistics per offset bucket and pooled over all offsets
@@ -150,7 +161,7 @@ def main():
     with open(os.path.join(output_dir, 'offset_statistics.json'), 'w') as f:
         json.dump(statistics, f, indent=2)
 
-    plot_offset_distributions(offset_results, output_dir)
+    plot_offset_distributions(offset_results, output_dir, perturbed_param=perturbed_param)
 
     with open(os.path.join(output_dir, 'offset_results.json'), 'w') as f:
         json.dump(offset_results, f, indent=2)
