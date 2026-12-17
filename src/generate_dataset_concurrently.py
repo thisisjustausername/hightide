@@ -21,7 +21,8 @@ def worker(wave_generator, num_waves: int | tuple[int, int], num_samples_per_wor
     if isinstance(num_waves, tuple):
         rng = np.random.default_rng(count_seed)
         nw = num_waves
-        num_waves = lambda : int(rng.integers(nw[0], nw[1])) # type: ignore
+        # allow, but ignore args
+        num_waves = lambda *args : int(rng.integers(nw[0], nw[1])) # type: ignore
     wave_collection = WaveCollection(wave_generator, num_waves) # type: ignore
     for _ in range(num_samples_per_worker):
         result_queue.put(wave_collection.create())
@@ -53,12 +54,12 @@ def create_wave_generator():
     return WaveGenerator(
         resolution_px_per_km = 2,
         resolution_seconds_per_time_step = 30,
-        angle = lambda : np.random.uniform(0, 360), # 180 would be sufficient
-        wavelength = lambda : np.random.uniform(5, 30),
-        amplitude = lambda : np.random.uniform(2, 10),
-        phase = lambda : np.random.uniform(0, 2 * np.pi),
-        period = lambda : np.random.uniform(5, 25),
-        alpha = lambda : np.random.uniform(0.2, 0.8),
+        angle = lambda *args : np.random.uniform(0, 360), # allow, but ignore args
+        wavelength = lambda *args : np.random.uniform(5, 30), # allow, but ignore args
+        amplitude = lambda *args : np.random.uniform(2, 10), # allow, but ignore args
+        phase = lambda *args : np.random.uniform(0, 2 * np.pi), # allow, but ignore args
+        period = lambda *args : np.random.uniform(5, 25), # allow, but ignore args
+        alpha = lambda *args : np.random.uniform(0.2, 0.8), # allow, but ignore args
         time_steps = 7,
         img_shape = (256, 256),
         num_waves=None
