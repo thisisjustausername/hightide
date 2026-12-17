@@ -28,7 +28,7 @@ wave_generator_config = {
     'amplitude': None,
     'phase': (0, 2 * np.pi),
     'period': None,
-    'alpha': 1,
+    'alpha': 1, # 0.5 would only scale to 1 but keep rest unchanged, though does change clipping !!!
     'num_waves': 2, # randint is uniformly distributed, too
     'time_steps': 7,
     'img_shape': image_size,
