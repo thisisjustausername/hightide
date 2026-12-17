@@ -6,3 +6,4 @@ screenlog.*
 .vscode/
 paper/main.synctex.gz
 paper/build/
+monte_carlo_parameter_results/
