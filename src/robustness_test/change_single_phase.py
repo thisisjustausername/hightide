@@ -6,6 +6,8 @@ Change a single phase of a subwave and test in which intervals it will probably 
 """
 
 # %% Import modules
+import time
+
 import numpy as np
 import torch
 from IPython.display import display
@@ -125,7 +127,8 @@ wave_predictor = PhasePredictor(
     loss_func=mse,
     initial_phases=None,
     learning_rate=10e-3,
-    patience=None,
+    patience=30,
+    improvement_threshold=1e-10,
     device=torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 )
 
@@ -133,8 +136,9 @@ wave_predictor = PhasePredictor(
 steps = 2000
 
 # predict phases
+start = time.time()
 result = wave_predictor.fit(steps=steps)
-
+print(f"Fitting took {time.time() - start:.2f} seconds.")
 # compute difference of fitted wave to original wave
 diff = wave_predictor.difference()
 
@@ -142,7 +146,7 @@ diff = wave_predictor.difference()
 max_val, min_val = float(original_wave.wave_img.max()), float(original_wave.wave_img.min())
 
 # compute difference between approximated wave and original wave
-unfitted_diff = original_wave.wave_img - approx_wave.wave_img
+unfitted_diff: torch.Tensor = original_wave.wave_img - approx_wave.wave_img # type: ignore
 
 # %% Convert wave series to images
 fitted_imgs = wave_series_to_imgs(
