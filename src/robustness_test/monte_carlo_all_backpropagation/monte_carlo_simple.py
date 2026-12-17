@@ -1,5 +1,5 @@
 """
-Monte Carlo Single-Parameter Perturbation with single start Gradient Descent and optimization over all parameters.
+Monte Carlo Single-Parameter Perturbation with Latin hypercube multi start Gradient Descent and optimization over all parameters.
 ===================================================
 
 For each sample (SuperWave), pick ONE subwave and perturb one of its parameters (PERTURBED_PARAM)
@@ -74,7 +74,10 @@ def organize_results(results: dict[tuple[int, int], list[dict[str, Any]]]) -> di
                     'final_phases',
                     'phase_errors',
                     'final_wave_params',
-                    'losses'
+                    'losses',
+                    'baseline_loss',
+                    'best_start_index',
+                    'all_runs',
                 ]}
             )
     return dict(offsets)
@@ -125,13 +128,14 @@ def main(
     # Run the sweeps sequentially
     results: dict[tuple[int, int], list[dict[str, Any]]] = {}
     # results per wave
-    optimize_additional={
-        'angle': 0.05,
-        'wavelength': 0.01,
-        'amplitude': 0.01,
-        # 'phase': 10e-5,
-        'period': 3e-5,
-        # 'alpha': 10e-5,
+    # name: (learning rate, start interval relative to the given value for the Latin hypercube multi start or None)
+    optimize_additional = {
+        'angle': (0.05, (-10, 10)),
+        'wavelength': (0.01, (-2, 2)),
+        'amplitude': (0.01, (-1, 1)),
+        'period': (3e-5, (-1, 1)),
+        # TODO: temp fix, PhasePredictor overwrites the phase lr with params.LEARNING_RATE, so keep them equal
+        'phase': (params.LEARNING_RATE, (-np.pi, np.pi)),
     }
     for sample_idx, subwave_idx in tqdm(sample_subwave_map.items(), desc='Monte Carlo parameter sweep'):
         results[(sample_idx, subwave_idx)] = sweep_sample(
@@ -148,8 +152,8 @@ def main(
     # Change results from results per wave to results per offset
     offset_results = organize_results(results)
 
-    # don't overwrite the multi-start results
-    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}')
+    # don't overwrite the multi-start and single start results
+    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}_lhs')
     os.makedirs(output_dir, exist_ok=True)
 
     # Statistics per offset bucket and pooled over all offsets

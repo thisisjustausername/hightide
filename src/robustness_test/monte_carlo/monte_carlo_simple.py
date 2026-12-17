@@ -32,6 +32,7 @@ from src.robustness_test.monte_carlo.analysis import (
 )
 from src.robustness_test.monte_carlo.utils import (
     _create_initial_phases,
+    _create_lhs_starts,
     _set_single_wave_parameter,
     cycle_interval,
     get_offset_func,
@@ -202,6 +203,66 @@ def single_start(super_wave: SuperWave,
     }
 
 
+def lhs_multi_start(
+    super_wave: SuperWave,
+    start_params_list: list[tuple[WaveParams, ...]],
+    initial_phases: Tensor | None,
+    loss_func: Callable[[Tensor, Tensor], Tensor],
+    learning_rate: float,
+    improvement_threshold: float,
+    patience: int | None,
+    steps: int,
+    device: torch.device,
+    optimize_additional: dict[str, float],
+) -> dict:
+    """
+    Run single_start once per starting point (e.g. from _create_lhs_starts) and keep the best run.
+
+    Args:
+        super_wave (SuperWave): Target SuperWave with ground-truth phases to match
+        start_params_list (list[tuple[WaveParams, ...]]): Starting wave parameters per start, baseline (given parameters) first
+        initial_phases (Tensor | None): Initial phase tensor used for every start, if None the phases of each start's params are used
+        loss_func (Callable[[Tensor, Tensor], Tensor]): Loss function to minimize during optimization
+        learning_rate (float): Adam optimizer learning rate of the phases
+        improvement_threshold (float): Minimum loss improvement that resets the patience counter
+        patience (int | None): Patience steps before stopping on no improvement
+        steps (int): Maximum number of optimization steps per start
+        device (torch.device): Torch device for computation
+        optimize_additional (dict[str, float]): Additional parameters to optimize with their learning rates
+
+    Returns:
+        dict: all_runs (one entry per start without the loss curve), best (single_start result with lowest final loss),
+            best_start_index, baseline (single_start result of the first start)
+    """
+    results = [single_start(
+        super_wave=super_wave,
+        perturbed_params=start_params,
+        initial_phases=initial_phases if initial_phases is not None else torch.tensor([float(p['phase']) for p in start_params], dtype=torch.float64),
+        loss_func=loss_func,
+        learning_rate=learning_rate,
+        improvement_threshold=improvement_threshold,
+        patience=patience,
+        steps=steps,
+        device=device,
+        optimize_additional=optimize_additional,
+    ) for start_params in start_params_list]
+
+    best_start_index = int(np.argmin([r['final_loss'] for r in results]))
+    return {
+        'all_runs': [{
+            'start_index': k,
+            'start_wave_params': start_params,
+            'final_loss': r['final_loss'],
+            'final_wave_params': r['final_wave_params'],
+            'early_stopping_used': r['early_stopping_used'],
+            'steps': len(r['losses']) - 1,
+        } for k, (start_params, r) in enumerate(zip(start_params_list, results))],
+        'best': results[best_start_index],
+        'best_start_index': best_start_index,
+        'baseline': results[0],
+    }
+
+
 def _runs_for_starts(all_runs: list[dict[str, Any]], i: int) -> list[dict[str, Any]]:
     """
     Get the runs of a multi-start optimization with i starts: the zero init (last run) and the first i - 1 random inits.
@@ -222,7 +283,7 @@ def sweep_sample(
     subwave_idx: int,
     device: torch.device,
     use_multistart: bool = True,
-    optimize_additional: dict[str, float] | None = None,
+    optimize_additional: dict[str, tuple[float, tuple[float, float] | None]] | None = None,
     perturbed_param: str = params.PERTURBED_PARAM,
     perturbation_interval: tuple[float, float] = params.PERTURBATION_INTERVAL,
     perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE,
@@ -238,7 +299,9 @@ def sweep_sample(
         subwave_idx (int): Index of the subwave whose parameter gets perturbed
         device (torch.device): Torch device for computation
         use_multistart (bool): Whether to use multi-start optimization or single-start optimization
-        optimize_additional (dict[str, float] | None): Dictionary of additional parameters to optimize with their learning rates. Keys are parameter names, values are learning rates.
+        optimize_additional (dict[str, tuple[float, tuple[float, float] | None]] | None): Additional parameters to optimize. Keys are parameter names,
+            values are (learning rate, start interval). If any start interval is set, a Latin hypercube multi start over all subwaves is used,
+            the interval is relative to the given value in the parameter's own units. Only used for single start (use_multistart=False).
         perturbed_param (str): The parameter of the subwave to perturb.
         perturbation_interval (tuple[float, float]): The interval of perturbations to sweep.
         perturbation_interval_step_size (float): The step size of the perturbation interval.
@@ -256,6 +319,10 @@ def sweep_sample(
     original_value = float(original_params[subwave_idx][perturbed_param])
     offset_func = get_offset_func(perturbed_param)
 
+    lrs = {k: lr for k, (lr, _) in optimize_additional.items()} if optimize_additional is not None else None
+    intervals = {k: interval for k, (_, interval) in optimize_additional.items() if interval is not None} if optimize_additional is not None else {}
+    use_lhs = not use_multistart and bool(intervals)
+
     entries = []
     for step_idx, offset in enumerate(params.perturbation_offsets(perturbation_interval, perturbation_interval_step_size)):
         perturbed_value = original_value + float(offset)
@@ -271,9 +338,21 @@ def sweep_sample(
             'patience': params.PATIENCE,
             'steps': params.OPT_STEPS,
             'device': device,
-            'optimize_additional': optimize_additional
         }
-        result = multi_start_optimization(**kwargs) if use_multistart else single_start(**kwargs)
+        if lrs is not None:
+            kwargs['optimize_additional'] = lrs
+        if use_lhs:
+            kwargs.pop('perturbed_params')
+            lhs_params = perturbed_params
+            if 'phase' in intervals:
+                # sample phases around 0 instead of the true phases, start phases are taken from the start params
+                for j in range(len(lhs_params)):
+                    lhs_params = _set_single_wave_parameter(lhs_params, j, 'phase', 0.0)
+                kwargs['initial_phases'] = None
+            kwargs['start_params_list'] = _create_lhs_starts(lhs_params, intervals, params.LHS_NUM_STARTS, seed=int(np.random.randint(2**31)))
+            result = lhs_multi_start(**kwargs)
+        else:
+            result = multi_start_optimization(**kwargs) if use_multistart else single_start(**kwargs)
 
         diction = {
             'sample_index': sample_idx,
@@ -295,6 +374,18 @@ def sweep_sample(
                 'single_start_checkpoints': result['single_start_checkpoints'],
                 'all_runs': result['all_runs']
             # single start with the same amount of steps as one multi-start run
+            }
+        elif use_lhs:
+            best = result['best']
+            diction = diction | {
+                'final_loss': best['final_loss'],
+                'final_phases': best['final_phases'],
+                'phase_errors': best['phase_errors'],
+                'losses': best['losses'],
+                'final_wave_params': best['final_wave_params'],
+                'baseline_loss': result['baseline']['final_loss'],
+                'best_start_index': result['best_start_index'],
+                'all_runs': result['all_runs'],
             }
         else:
             diction = diction | {

@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import numpy as np
 import torch
+from scipy.stats import qmc
 from torch import Tensor
 
 from src.dataset.generate_wave import WaveParams
@@ -101,3 +102,46 @@ def _set_single_wave_parameter(
     new_params = list(params)
     new_params[wave_index] = new_params[wave_index] | {param_name: value}  # type: ignore
     return tuple(new_params)
+
+
+# parameters that have to stay positive when sampling starting points
+POSITIVE_PARAMS = {'wavelength', 'amplitude', 'period', 'alpha'}
+
+
+def _create_lhs_starts(
+    given_params: tuple[WaveParams, ...],
+    intervals: dict[str, tuple[float, float]],
+    num_starts: int,
+    seed: int | None = None,
+) -> list[tuple[WaveParams, ...]]:
+    """
+    Create starting points with a Latin hypercube over every (subwave, parameter) pair in intervals.
+
+    The first start is always the given parameters unchanged (baseline = single start).
+    For the other starts each parameter p of each subwave j is sampled from given_params[j][p] + intervals[p].
+
+    Args:
+        given_params (tuple[WaveParams, ...]): The given (possibly perturbed) wave parameters
+        intervals (dict[str, tuple[float, float]]): Parameter name -> (low, high) offset relative to the given value, in the parameter's own units
+        num_starts (int): Total number of starts including the baseline
+        seed (int | None): Seed for the Latin hypercube
+
+    Returns:
+        list[tuple[WaveParams, ...]]: One params tuple per start, baseline first
+    """
+    starts = [given_params]
+    if num_starts <= 1 or not intervals:
+        return starts
+
+    dims = [(j, p) for j in range(len(given_params)) for p in intervals]
+    sample = qmc.LatinHypercube(d=len(dims), seed=seed).random(num_starts - 1)
+    lows = [float(given_params[j][p]) + intervals[p][0] for j, p in dims]  # type: ignore
+    highs = [float(given_params[j][p]) + intervals[p][1] for j, p in dims]  # type: ignore
+    sample = qmc.scale(sample, lows, highs)
+
+    for row in sample:
+        start = given_params
+        for (j, p), value in zip(dims, row):
+            start = _set_single_wave_parameter(start, j, p, max(float(value), 1e-3) if p in POSITIVE_PARAMS else float(value))
+        starts.append(start)
+    return starts

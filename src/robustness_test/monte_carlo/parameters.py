@@ -23,6 +23,9 @@ IMPROVEMENT_THRESHOLD = 1e-6
 OPT_STEPS = 800
 VERBOSE = False
 
+# Latin hypercube multi start over the additionally optimized parameters (all subwaves), including the baseline start
+LHS_NUM_STARTS = 32
+
 # Additive offsets (in the parameter's own units) applied to the original value,
 # swept from PERTURBATION_INTERVAL[0] to PERTURBATION_INTERVAL[1] (inclusive) in steps of INTERVAL_STEPS_SIZE
 PERTURBATION_INTERVAL: tuple[float, float] = (-10, 10)
@@ -36,6 +39,7 @@ OPT_STEPS = 10_000
 IMPROVEMENT_THRESHOLD = 1e-5
 PATIENCE = 30
 INTERVAL_STEPS_SIZE = 2
+LHS_NUM_STARTS = 16
 #######################################################################################################################################################
 
 # PERTURBATION_OFFSETS = np.concatenate([
