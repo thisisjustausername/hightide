@@ -1,11 +1,11 @@
 numpy
 torch
 torchvision
-opencv-python
-pydantic
 IPython
 matplotlib
+seaborn
 scipy
 pillow
 tqdm
 datasets
+ipykernel
