@@ -45,3 +45,5 @@ python3 -m src.predict_phases.phase_predictor
 ```
 
 # TODOs
+* Save original wave params and predicted wave params and approx. wave params and compare
+* 1 deg or more might be good (sufficient)
