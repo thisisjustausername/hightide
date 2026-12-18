@@ -3,6 +3,7 @@ RUN 1
 
 Duration: 07:23
 Speed: 4.43s/it
+
 loss_func_name: mse
 learning_rate: 0.1
 patience: 30
@@ -68,6 +69,7 @@ RUN 2
 
 Duration: 3:37
 Speed: 2.18s/it
+
 loss_func_name: mse
 learning_rate: 0.1
 patience: 20
@@ -130,3 +132,62 @@ Median phase diff:   [-3.01e+00 -2.89e-02 -6.13e-02 -2.19e-04]
 ################################################################################################################################
 
 RUN 3
+
+Duration: 04:55
+Speed: 2.96s/it
+
+loss_func_name: mse
+learning_rate: 0.1
+patience: 25
+improvement_threshold: 1e-06
+loss_stop: 1e-05
+factor: 5.0
+steps: 600
+
+Number of waves:     1
+Samples:             28
+Avg Actual Steps:    64.89286
+Median Actual Steps: 58.50000
+Avg Loss:            0.00078
+Median Loss:         0.00000
+Early Stopping:      100.0%
+  - Patience:          50.0%
+  - Loss Stop:         50.0%
+Avg phase diff:      [-2.92]
+Median phase diff:   [-0.01]
+
+Number of waves:     2
+Samples:             27
+Avg Actual Steps:    97.07407
+Median Actual Steps: 101.00000
+Avg Loss:            0.00153
+Median Loss:         0.00000
+Early Stopping:      100.0%
+  - Patience:          48.1%
+  - Loss Stop:         51.9%
+Avg phase diff:      [-3.02 -3.49]
+Median phase diff:   [-0.01 -6.28]
+
+Number of waves:     3
+Samples:             17
+Avg Actual Steps:    124.58824
+Median Actual Steps: 139.00000
+Avg Loss:            0.00035
+Median Loss:         0.00001
+Early Stopping:      100.0%
+  - Patience:          17.6%
+  - Loss Stop:         82.4%
+Avg phase diff:      [-4.06 -2.59 -3.69]
+Median phase diff:   [-6.28e+00 -5.43e-04 -6.28e+00]
+
+Number of waves:     4
+Samples:             28
+Avg Actual Steps:    133.50000
+Median Actual Steps: 138.00000
+Avg Loss:            0.00214
+Median Loss:         0.00001
+Early Stopping:      100.0%
+  - Patience:          14.3%
+  - Loss Stop:         85.7%
+Avg phase diff:      [-3.14 -2.92 -2.92 -1.8 ]
+Median phase diff:   [-3.13e+00 -2.68e-02 -2.42e-02 -2.69e-04]
