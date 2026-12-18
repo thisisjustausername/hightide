@@ -6,7 +6,6 @@ Model phase for wave with given parameters and unknown parameter phase.
 """
 import json
 import os
-import pickle
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
@@ -46,7 +45,7 @@ class PhasePredictor:
         initial_phases: Tensor | None = None,
         learning_rate: float = 10e-5,
         patience: int | None = None,
-        loss_stop: int | None = None,
+        loss_stop: float | None = None,
         device: torch.device | None = None,
         improvement_threshold: float = 1e-6,
         optimize_additional: dict[str, float] | None = None,
@@ -62,7 +61,7 @@ class PhasePredictor:
             initial_phases (Tensor | None): Initial phases for optimization. If None, initialized to zeros.
             learning_rate (float): Learning rate for the optimizer.
             patience (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
-            loss_stop (int | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
+            loss_stop (float | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
             device (torch.device | None): The device to use for computation. If None, the default device is used.
             improvement_threshold (float): The threshold for improvement in the loss function.
             optimize_additional (dict[str, float] | None): Additional parameters to optimize. If None, no additional parameters are optimized. Floats are the learning rates.
@@ -334,10 +333,10 @@ def load_sample(
     return super_wave, wave_params
 
 
-def prediction_pipeline(
+def prediction_from_dataset(
     item: int,
-    time_steps: int = 7,
-    image_shape: tuple[int, int] = (256, 256),
+    # time_steps: int = 7,
+    # image_shape: tuple[int, int] = (256, 256),
     loss_func: Callable[[Tensor, Tensor], Tensor] | None = None,
     learning_rate: float = 10e-3,
     patience: int | None = 30,
@@ -348,25 +347,27 @@ def prediction_pipeline(
     verbose: bool = True,
     dataset_folder: str = 'wave_dataset_2',
     batch_size: int = 1000,
-) -> None:
+):
     """
-    Pipeline to predict and save the phases of a wave given its parameters.
+    Perform a prediction on a sample from the dataset.
 
     Args:
-        item (int): The index of the wave item in the dataset.
-        time_steps (int): The number of time steps for the wave.
-        image_shape (tuple[int, int]): The shape of the wave images.
-        loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
-        learning_rate (float): The learning rate for the optimizer.
-        patience (int | None): The number of steps to wait for improvement before stopping early.
-        improvement_threshold (float): The minimum improvement in loss required to continue optimization.
-        loss_stop (float | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
-        steps (int): The maximum number of optimization steps to perform.
-        device (torch.device | None): The device to use for computation. If None, the default device is used.
-        verbose (bool): Whether to print information during the prediction process.
-        dataset_format (str): Dataset format - 'new' for batch-based HF format, 'old' for pickle-based.
-        dataset_folder (str): Folder name for new format datasets.
-        batch_size (int): Batch size for new format (used to compute batch index from item).
+        item: The index of the sample to predict.
+        time_steps: The number of time steps in the wave.
+        image_shape: The shape of the image.
+        loss_func: The loss function to use.
+        learning_rate: The learning rate for the optimizer.
+        patience: The number of epochs to wait before stopping early.
+        improvement_threshold: The minimum improvement required to continue training.
+        loss_stop: The loss value at which to stop training.
+        steps: The number of steps to train for.
+        device: The device to use for training.
+        verbose: Whether to print progress information.
+        dataset_folder: The folder containing the dataset.
+        batch_size: The size of each batch.
+
+    Returns:
+        A dictionary containing the results of the prediction.
     """
 
     device = device if device is not None else torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -406,46 +407,100 @@ def prediction_pipeline(
 
     wave_predictor.fit(steps=steps, verbose=verbose)
 
-    if verbose:
-        print(f'Difference in wave phases: {wave_predictor.phases.detach().cpu().numpy() - wave_predictor.original_phases.detach().cpu().numpy()}')
-
-    # Determine save path based on format
-    batch_index = item // batch_size
-    base_path = os.path.join(params.dataset_base_path, dataset_folder, f'batch_{batch_index}', f'sample_{item}', 'phase_pred')
-    os.makedirs(base_path, exist_ok=True)
-
-    # save the results
-    with open(os.path.join(base_path, 'predicted_params.pkl'), 'wb') as f:
-        pickle.dump(wave_predictor.predicted_wave_params, f)
-
     with torch.no_grad():
         final_loss = wave_predictor.loss(wave_predictor.phases).item() # recompute, since not done after last step of optimizer
         diff = wave_predictor.difference().cpu()
         pred_wave = wave_predictor.generate_super_wave(wave_predictor.phases).wave_img.cpu() # type: ignore
 
     # Compute actual steps taken (may be less with early stopping)
-    actual_steps = len(wave_predictor.losses)
+    losses = wave_predictor.losses
+    actual_steps = len(losses)
+
+    if verbose:
+        print(f'Difference in wave phases: {wave_predictor.phases.detach().cpu().numpy() - wave_predictor.original_phases.detach().cpu().numpy()}')
+
+    result = {
+        'phases': wave_predictor.phases.detach().cpu().numpy().tolist(),
+        'original_phases': wave_predictor.original_phases.numpy().tolist(),
+        'loss': final_loss,
+        'loss_func_name': wave_predictor.loss_func.__name__ if hasattr(wave_predictor.loss_func, '__name__') else str(wave_predictor.loss_func),
+        'loss_func_doc': wd.strip() if hasattr(wave_predictor.loss_func, '__doc__') and (wd := wave_predictor.loss_func.__doc__) is not None else None,
+        'initial_phases': initial_phases.detach().numpy().tolist(),
+        'time_steps': actual_time_steps,
+        'image_shape': list(actual_image_shape),
+        'learning_rate': learning_rate,
+        'patience': patience,
+        'steps': steps,
+        'actual_steps': actual_steps,
+        'number_of_waves': len(super_wave.params),
+        'sample_index': item,
+        'losses': losses,
+        'diff': diff,
+        'pred_wave': pred_wave,
+    }
+    return result
+
+def prediction_pipeline(
+    item: int,
+    time_steps: int = 7,
+    image_shape: tuple[int, int] = (256, 256),
+    loss_func: Callable[[Tensor, Tensor], Tensor] | None = None,
+    learning_rate: float = 10e-3,
+    patience: int | None = 30,
+    improvement_threshold: float = 1e-6,
+    loss_stop: float | None = 1e-3,
+    steps: int = 1500,
+    device: torch.device | None = None,
+    verbose: bool = True,
+    dataset_folder: str = 'wave_dataset_2',
+    batch_size: int = 1000,
+) -> None:
+    """
+    Pipeline to predict and save the phases of a wave given its parameters.
+
+    Args:
+        item (int): The index of the wave item in the dataset.
+        time_steps (int): The number of time steps for the wave.
+        image_shape (tuple[int, int]): The shape of the wave images.
+        loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
+        learning_rate (float): The learning rate for the optimizer.
+        patience (int | None): The number of steps to wait for improvement before stopping early.
+        improvement_threshold (float): The minimum improvement in loss required to continue optimization.
+        loss_stop (float | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
+        steps (int): The maximum number of optimization steps to perform.
+        device (torch.device | None): The device to use for computation. If None, the default device is used.
+        verbose (bool): Whether to print information during the prediction process.
+        dataset_format (str): Dataset format - 'new' for batch-based HF format, 'old' for pickle-based.
+        dataset_folder (str): Folder name for new format datasets.
+        batch_size (int): Batch size for new format (used to compute batch index from item).
+    """
+
+    # Determine save path based on format
+    batch_index = item // batch_size
+    base_path = os.path.join(params.dataset_base_path, dataset_folder, f'batch_{batch_index}', f'sample_{item}', 'phase_pred')
+    os.makedirs(base_path, exist_ok=True)
+
+    result = prediction_from_dataset(
+        item=item,
+        loss_func=loss_func,
+        learning_rate=learning_rate,
+        patience=patience,
+        improvement_threshold=improvement_threshold,
+        loss_stop=loss_stop,
+        steps=steps,
+        device=device,
+        verbose=verbose,
+        dataset_folder=dataset_folder,
+        batch_size=batch_size
+    )
+
+    diff = result.pop('diff')
+    pred_wave = result.pop('pred_wave')
 
     # TODO: add amount of actually done steps (e.g. less with early stopping raised)
     with open(os.path.join(base_path, 'results.json'), 'w') as f:
         json.dump(
-            {
-                'phases': wave_predictor.phases.detach().cpu().numpy().tolist(),
-                'original_phases': wave_predictor.original_phases.numpy().tolist(),
-                'loss': final_loss,
-                'loss_func_name': wave_predictor.loss_func.__name__ if hasattr(wave_predictor.loss_func, '__name__') else str(wave_predictor.loss_func),
-                'loss_func_doc': wd.strip() if hasattr(wave_predictor.loss_func, '__doc__') and (wd := wave_predictor.loss_func.__doc__) is not None else None,
-                'initial_phases': initial_phases.detach().numpy().tolist(),
-                'time_steps': actual_time_steps,
-                'image_shape': list(actual_image_shape),
-                'learning_rate': learning_rate,
-                'patience': patience,
-                'steps': steps,
-                'actual_steps': actual_steps,
-                'number_of_waves': len(super_wave.params),
-                'sample_index': item,
-                'losses': wave_predictor.losses,
-            }, f, indent=4
+            result, f, indent=4
         )
 
     # Save the difference between waves and predicted waves
@@ -462,7 +517,7 @@ def prediction_pipeline(
 
     # Plot the loss over iterations
 
-    plt.plot(wave_predictor.losses)
+    plt.plot(result['losses'])
     plt.title('Loss over iterations')
     plt.xlabel('Iteration')
     plt.ylabel('Loss')
@@ -489,10 +544,10 @@ if __name__ == '__main__':
     samples_amount = 20  # test with first 100 samples (first batch)
 
     for i in tqdm(range(samples_amount), desc='Predicting wave phases'):
-        prediction_pipeline(
+        prediction_from_dataset(
             item=i,
-            time_steps=7,
-            image_shape=(256, 256),
+            # time_steps=7,
+            # image_shape=(256, 256),
             loss_func=mse,
             learning_rate=0.1,
             patience=10,
