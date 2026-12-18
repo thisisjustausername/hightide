@@ -41,10 +41,12 @@ class PhasePredictor:
         self,
         original_wave: SuperWave,
         loss_func: Callable[[Tensor, Tensor], Tensor],
+        factor: Tensor | None = None,
         approximated_wave: SuperWave | None = None,
         initial_phases: Tensor | None = None,
         learning_rate: float = 10e-5,
         patience: int | None = None,
+        loss_stop: int | None = None,
         device: torch.device | None = None,
         improvement_threshold: float = 1e-6,
         optimize_additional: dict[str, float] | None = None,
@@ -55,10 +57,12 @@ class PhasePredictor:
         Args:
             original_wave (SuperWave): The original wave to predict phases for.
             loss_func (Callable[[Tensor, Tensor], Tensor]): The loss function to use for optimization.
+            factor (Tensor | None): A factor to multiply the loss by. If None, defaults to 1.0. Tensor needs to be a scalar.
             approximated_wave (SuperWave | None): An approximated wave to use the parameters from for optimization. If None, the original wave is used.
             initial_phases (Tensor | None): Initial phases for optimization. If None, initialized to zeros.
             learning_rate (float): Learning rate for the optimizer.
             patience (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
+            loss_stop (int | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
             device (torch.device | None): The device to use for computation. If None, the default device is used.
             improvement_threshold (float): The threshold for improvement in the loss function.
             optimize_additional (dict[str, float] | None): Additional parameters to optimize. If None, no additional parameters are optimized. Floats are the learning rates.
@@ -81,8 +85,11 @@ class PhasePredictor:
         self.wave_without_phase = tuple({k: v for k, v in wave.items() if k not in self.excluded} for wave in self.wave.params) # use approx, and if that doesn't exist then use orig. wave
         self.patience = patience
         self.improvement_threshold = improvement_threshold
+        self.loss_stop = loss_stop
         self.losses = []
         self.loss_func = loss_func
+        num_waves = len(self.wave.params)
+        self.factor = factor if factor is not None else torch.tensor(5 / num_waves, device=self.device, dtype=torch.float32)
         self.original_phases = torch.tensor([wave.get('phase', torch.nan) for wave in self.original_wave.params], dtype=torch.float32)
 
 
@@ -167,7 +174,7 @@ class PhasePredictor:
             Tensor: The computed loss value after the optimization step.
         """
         self.optimizer.zero_grad()
-        loss = self.loss(self.phases)
+        loss = self.factor * self.loss(self.phases)
         loss.backward()
         self.optimizer.step()
         return loss
@@ -210,6 +217,12 @@ class PhasePredictor:
             if checkpoint_every is not None and (i + 1) % checkpoint_every == 0:
                 self._checkpoint(i + 1)
             # TODO: compute patience cheaper maybe
+            if self.loss_stop is not None and loss.item() <= self.loss_stop:
+                if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e} (loss_stop={self.loss_stop})')
+                early_stopping = True
+                if checkpoint_every is not None and (i + 1) % checkpoint_every != 0:
+                    self._checkpoint(i + 1)
+                break
             if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     early_stopping = True
@@ -327,8 +340,9 @@ def prediction_pipeline(
     image_shape: tuple[int, int] = (256, 256),
     loss_func: Callable[[Tensor, Tensor], Tensor] | None = None,
     learning_rate: float = 10e-3,
-    patience: int = 30,
+    patience: int | None = 30,
     improvement_threshold: float = 1e-6,
+    loss_stop: float | None = 1e-3,
     steps: int = 1500,
     device: torch.device | None = None,
     verbose: bool = True,
@@ -344,8 +358,9 @@ def prediction_pipeline(
         image_shape (tuple[int, int]): The shape of the wave images.
         loss_func (Callable[[Tensor, Tensor], Tensor] | None): The loss function to use for optimization. If None, mean squared error is used.
         learning_rate (float): The learning rate for the optimizer.
-        patience (int): The number of steps to wait for improvement before stopping early.
+        patience (int | None): The number of steps to wait for improvement before stopping early.
         improvement_threshold (float): The minimum improvement in loss required to continue optimization.
+        loss_stop (float | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
         steps (int): The maximum number of optimization steps to perform.
         device (torch.device | None): The device to use for computation. If None, the default device is used.
         verbose (bool): Whether to print information during the prediction process.
@@ -384,6 +399,7 @@ def prediction_pipeline(
         initial_phases=initial_phases,
         learning_rate=learning_rate,
         patience=patience,
+        loss_stop=loss_stop,
         improvement_threshold=improvement_threshold,
         device=device
     )
@@ -462,7 +478,7 @@ if __name__ == '__main__':
 
     # NOTE: give function a name, so that it can be saved in the results.json file.
     # NOTE: add code into docstring, so that it can be saved in the results.json file.
-    def mse(pred, true):
+    def mse(pred: Tensor, true: Tensor):
         '''
         ((pred - true) ** 2).mean()
         '''
@@ -470,7 +486,7 @@ if __name__ == '__main__':
 
     # Use new batch-based dataset format
     BATCH_SIZE = 1000
-    samples_amount = 100  # test with first 100 samples (first batch)
+    samples_amount = 20  # test with first 100 samples (first batch)
 
     for i in tqdm(range(samples_amount), desc='Predicting wave phases'):
         prediction_pipeline(
@@ -478,12 +494,13 @@ if __name__ == '__main__':
             time_steps=7,
             image_shape=(256, 256),
             loss_func=mse,
-            learning_rate=10e-3,
-            patience=30,
-            improvement_threshold=1e-10,
-            steps=2000,
+            learning_rate=0.1,
+            patience=10,
+            improvement_threshold=1e-3, # being ignored
+            loss_stop=1e-3,
+            steps=800,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
-            verbose=True,
+            verbose=False,
             dataset_folder='wave_dataset_2',
             batch_size=BATCH_SIZE
         )
