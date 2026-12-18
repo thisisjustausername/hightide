@@ -9,3 +9,4 @@ pillow
 tqdm
 datasets
 ipykernel
+orjson
