@@ -65,6 +65,7 @@ class PhasePredictor:
         learning_rate: float = 10e-5,
         patience: int | None = None,
         loss_stop: float | None = None,
+        return_best_state: bool = True,
         device: torch.device | None = None,
         improvement_threshold: float = 1e-6,
         optimize_additional: dict[str, float] | None = None,
@@ -81,6 +82,7 @@ class PhasePredictor:
             learning_rate (float): Learning rate for the optimizer.
             patience (int | None): Number of steps to wait for improvement before stopping early. If None, early stopping is disabled.
             loss_stop (float | None): Stopping training when loss reaches loss_stop. If None, no loss_stop is used.
+            return_best_state (bool): Whether to return the best state found during optimization. If False, returns the final state.
             device (torch.device | None): The device to use for computation. If None, the default device is used.
             improvement_threshold (float): The threshold for improvement in the loss function.
             optimize_additional (dict[str, float] | None): Additional parameters to optimize. If None, no additional parameters are optimized. Floats are the learning rates.
@@ -108,6 +110,7 @@ class PhasePredictor:
         num_waves = len(self.wave.params)
         self.factor = factor if factor is not None else torch.tensor(5 / num_waves, device=self.device, dtype=torch.float32)
         self.original_phases = torch.tensor([wave.get('phase', torch.nan) for wave in self.original_wave.params], dtype=torch.float32)
+        self.return_best_state = return_best_state
 
         self.losses = []
         self.used_early_stopping = False
@@ -124,6 +127,8 @@ class PhasePredictor:
         self.optimizer = torch.optim.Adam(
             [{'params': [p], 'lr': optimize_additional[k]} for k, p in self.trainable_params.items()]
         )
+        self.best_step = -1
+
 
     @property
     def phases(self) -> Parameter:
@@ -232,10 +237,16 @@ class PhasePredictor:
         self.used_early_stopping = False
         self.losses = []
         self.checkpoints = []
+        best_loss = torch.inf
+        best_params = None
         early_stopping = False
         for i in range(steps):
+            if self.return_best_state:
+                pre_step = {k: p.detach().clone() for k, p in self.trainable_params.items()} # run before self.backpropagate()
             loss = self.backpropagate()
             self.losses.append(loss.item())
+            if self.return_best_state and loss <= best_loss:
+                best_loss, best_params, self.best_step = loss, pre_step, i # type: ignore
             if checkpoint_every is not None and (i + 1) % checkpoint_every == 0:
                 self._checkpoint(i + 1)
             # TODO: compute patience cheaper maybe
@@ -245,6 +256,7 @@ class PhasePredictor:
                 if checkpoint_every is not None and (i + 1) % checkpoint_every != 0:
                     self._checkpoint(i + 1)
                 break
+            # NOTE: could be computed more efficiently
             if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     early_stopping = True
@@ -254,6 +266,12 @@ class PhasePredictor:
             if i % 10 == 0 and verbose:
                 print(f'Step {i:<5} | Loss = {loss.item():<10.6e} | Phases = {self.phases.detach().cpu().numpy().tolist()}')
         self.used_early_stopping = early_stopping
+        if best_params is not None: # also catches self.return_best_state == False, since then best_params is never set
+            with torch.no_grad():
+                for k, p in self.trainable_params.items():
+                    p.copy_(best_params[k])
+            if verbose:
+                print(f'Best loss {best_loss.item():.6e} at step {self.best_step}') # type: ignore
         return self.phases.detach().cpu().numpy().copy(), early_stopping
 
     def generate_predicted_wave(self) -> SuperWave:
@@ -464,6 +482,8 @@ def prediction_from_dataset(
         'original_wave': super_wave.wave_img.cpu(), # type: ignore
         'early_stopping': wave_predictor.used_early_stopping
     }
+    if wave_predictor.return_best_state:
+        result['best_step'] = wave_predictor.best_step
     return result
 
 def visualize_prediction_results(result: dict, save_path: str) -> None:
@@ -497,6 +517,9 @@ def visualize_prediction_results(result: dict, save_path: str) -> None:
     plt.plot(losses := result['losses'])
     if result.get('early_stopping'):
         plt.scatter(len(losses) - 1, losses[-1], color='red', zorder=3, label='Early stop')
+        plt.legend()
+    if result.get('best_step') is not None:
+        plt.scatter(result['best_step'], losses[result['best_step']], color='green', marker='x', zorder=3, label='Best step')
         plt.legend()
     plt.title('Loss over iterations')
     plt.xlabel('Iteration')
