@@ -50,7 +50,7 @@ class PhasePredictor:
         img_shape (tuple[int, int]): Shape of the wave images.
 
         losses (list[float]): List of loss values during optimization.
-        used_early_stopping (bool): Whether early stopping was used during optimization.
+        used_early_stopping (None): Whether and if so which early stopping method was used during optimization.
         checkpoints (list[dict]): List of checkpoints containing loss, phases, and trainable parameters during optimization.
 
         device (torch.device | None): The device to use for computation. If None, the default device is used.
@@ -113,7 +113,7 @@ class PhasePredictor:
         self.return_best_state = return_best_state
 
         self.losses = []
-        self.used_early_stopping = False
+        self.used_early_stopping = None
         self.checkpoints = []
 
 
@@ -234,7 +234,7 @@ class PhasePredictor:
         Returns:
             tuple[np.ndarray, bool]: The optimized phase values after fitting and whether early stopping was actively used.
         """
-        self.used_early_stopping = False
+        self.used_early_stopping = None
         self.losses = []
         self.checkpoints = []
         best_loss = torch.inf
@@ -253,6 +253,7 @@ class PhasePredictor:
             if self.loss_stop is not None and loss.item() <= self.loss_stop:
                 if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e} (loss_stop={self.loss_stop})')
                 early_stopping = True
+                self.used_early_stopping = 'loss_stop'
                 if checkpoint_every is not None and (i + 1) % checkpoint_every != 0:
                     self._checkpoint(i + 1)
                 break
@@ -260,12 +261,12 @@ class PhasePredictor:
             if self.patience is not None and len(self.losses) > self.patience and min(self.losses[-self.patience:]) > min(self.losses[:-self.patience]) - self.improvement_threshold:
                     if verbose: print(f'Early stopping at step {i} with loss {loss.item():.6e}')
                     early_stopping = True
+                    self.used_early_stopping = 'patience'
                     if checkpoint_every is not None and (i + 1) % checkpoint_every != 0:
                         self._checkpoint(i + 1)
                     break
             if i % 10 == 0 and verbose:
                 print(f'Step {i:<5} | Loss = {loss.item():<10.6e} | Phases = {self.phases.detach().cpu().numpy().tolist()}')
-        self.used_early_stopping = early_stopping
         if best_params is not None: # also catches self.return_best_state == False, since then best_params is never set
             with torch.no_grad():
                 for k, p in self.trainable_params.items():
@@ -472,6 +473,9 @@ def prediction_from_dataset(
         'image_shape': list(actual_image_shape),
         'learning_rate': learning_rate,
         'patience': patience,
+        'improvement_threshold': improvement_threshold,
+        'loss_stop': loss_stop,
+        'factor': wave_predictor.factor.item(),
         'steps': steps,
         'actual_steps': actual_steps,
         'number_of_waves': len(super_wave.params),
@@ -497,18 +501,18 @@ def visualize_prediction_results(result: dict, save_path: str) -> None:
     os.makedirs(save_path, exist_ok=True)
 
     # Save the difference between waves and predicted waves
-    imgs = wave_series_to_imgs(result['diff'], scale='normalize', match_range=None)
+    imgs = wave_series_to_imgs(
+        result['diff'],
+        scale='cut',
+        match_range=(torch.min(result['original_wave']), torch.max(result['original_wave'])), # type: ignore
+        coloured=True
+    )
     os.makedirs(os.path.join(save_path, 'diffs'), exist_ok=True)
     for index, i in enumerate(imgs):
         i.save(os.path.join(save_path, 'diffs', f'{index}.png'))
 
     # Save the predicted waves
-    imgs = wave_series_to_imgs(
-        result['pred_wave'],
-        scale='cut',
-        match_range=(torch.min(result['original_wave']), torch.max(result['original_wave'])), # type: ignore
-        coloured=True
-    )
+    imgs = wave_series_to_imgs(result['pred_wave'], scale='normalize', match_range=None)
     os.makedirs(os.path.join(save_path, 'predicted'), exist_ok=True)
     for index, i in enumerate(imgs):
         i.save(os.path.join(save_path, 'predicted', f'{index}.png'))
@@ -590,7 +594,7 @@ def prediction_pipeline(
 
     diff = result.pop('diff')
     pred_wave = result.pop('pred_wave')
-    result.pop('original_wave')  # remove original wave from result to save space
+    original_wave = result.pop('original_wave')  # remove original wave from result to save space
 
     # TODO: add amount of actually done steps (e.g. less with early stopping raised)
     with open(os.path.join(base_path, 'results.json'), 'w') as f:
@@ -609,7 +613,10 @@ def prediction_pipeline(
     os.makedirs(os.path.join(base_path, 'predicted'), exist_ok=True)
     for index, i in enumerate(imgs):
         i.save(os.path.join(base_path, 'predicted', f'{index}.png'))
-
+    imgs = wave_series_to_imgs(original_wave, scale='normalize', match_range=None)
+    os.makedirs(os.path.join(base_path, 'original'), exist_ok=True)
+    for index, i in enumerate(imgs):
+        i.save(os.path.join(base_path, 'original', f'{index}.png'))
     # Plot the loss over iterations
 
     plt.plot(result['losses'])
@@ -636,10 +643,10 @@ if __name__ == '__main__':
 
     # Use new batch-based dataset format
     BATCH_SIZE = 1000
-    samples_amount = 20  # test with first 100 samples (first batch)
+    samples_amount = 200  # test with first 100 samples (first batch)
 
     dataset = 'wave_dataset_2'
-
+    results = []
     for i in tqdm(range(samples_amount), desc='Predicting wave phases'):
         result = prediction_from_dataset(
             item=i,
@@ -647,14 +654,21 @@ if __name__ == '__main__':
             # image_shape=(256, 256),
             loss_func=mse,
             learning_rate=0.1,
-            patience=10,
-            improvement_threshold=1e-3, # being ignored
-            loss_stop=1e-3,
+            patience=30,
+            improvement_threshold=1e-7, # being ignored
+            loss_stop=1e-7,
             steps=800,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
             verbose=False,
             dataset_folder=dataset,
             batch_size=BATCH_SIZE
         )
+        results.append(result)
+        visualize_prediction_results(result, save_path=os.path.join(params.dataset_base_path, 'visualizations', dataset, f'batch_{i // BATCH_SIZE}_sample_{i}'))
 
-        visualize_prediction_results(result, save_path=os.path.join(params.dataset_base_path, 'visualizations', dataset, f'batch_{i // BATCH_SIZE}', f'sample_{i}', 'phase_pred'))
+'''
+    with open(os.path.join(params.dataset_base_path, 'visualizations', dataset, 'results.json'), 'w') as f:
+        json.dump(
+            [{k: v  if k not in ['diff', 'pred_wave', 'original_wave'] else v.numpy().tolist() for k, v in r.items()} for r in results], f, indent=4
+        )
+'''
