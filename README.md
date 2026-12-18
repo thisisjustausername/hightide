@@ -41,8 +41,61 @@ python3 -m src.dataset.generate_dataset
 To predict the phases of the waves in the dataset, run following command.\
 For each wave timeseries, made up of timesteps each containing an image of overlapping waves, it predicts the phases of all waves.
 ```bash
-python3 -m src.predict_phases.phase_predictor
+python3 -m src.phase_predictor.phase_predictor
 ```
+Visualizations of the predictions are saved to `datasets/visualizations/<dataset>/`.
+
+# Hyperparameter Tuning
+To tune the hyperparameters of the phase predictor, run phase prediction on the first `samples_amount` samples of
+`wave_dataset_2` with one configuration of `learning_rate`, `patience`, `improvement_threshold`, `loss_stop` and `steps`.
+The configuration and a `RUN` id are set at the top of `src/phase_predictor/tune_hyperparameters.py`.\
+The raw results are saved to `datasets/hyperparameter_tuning/<dataset>/<RUN>_raw.json`. Statistics are printed
+per number of subwaves: average/median steps and loss, share of early stopping (patience vs. loss stop) and phase
+differences. To re-analyse an existing run without recomputing it, use `load_results` instead of `test_hyperparameter_tuning`.
+```bash
+python3 -m src.phase_predictor.tune_hyperparameters
+```
+The results of previous runs are recorded in `src/phase_predictor/hyperparameter_results.txt`.
+
+# Robustness to Parameter Perturbation & Single- vs Multi-Start
+The experiment in `src/robustness_test/monte_carlo/` tests how phase prediction degrades when a wave parameter is
+not known exactly. It also tests whether multi-start gradient descent beats single-start gradient descent with the same
+amount of computation.
+
+**Perturbation:** One random subwave is picked for each of the `NUM_SAMPLES` samples. Its `PERTURBED_PARAM` (angle, wavelength,
+amplitude or period) is offset additively over `PERTURBATION_INTERVAL` in steps of `INTERVAL_STEPS_SIZE`. All other
+parameters keep their ground-truth values. The phases are then predicted for every offset. The offset is also stored
+normalized: the angle is wrapped and divided by 180°, and the other parameters use the relative error (`get_offset_func` in `utils.py`).
+
+**Single- vs multi-start:**
+* Multi-start runs `NUM_STARTS` starts of `OPT_STEPS` steps each: the zero initialization plus `NUM_STARTS - 1`
+  uniformly random phase initializations in [0, 2π).
+* Single-start runs the zero initialization for `NUM_STARTS · OPT_STEPS` steps, with a checkpoint every `OPT_STEPS` steps.
+* For every i = 1 … `NUM_STARTS`, the best of the first i starts is compared to the single start after i · `OPT_STEPS` steps.
+  The comparison reports the loss, the absolute and relative loss gain, and whether multi-start improved.
+
+**Joint parameter refinement (optional):** `sweep_sample(..., use_multistart=False, optimize_additional={param: (lr, start_interval)})`
+also optimizes further parameters, using a Latin hypercube multi-start (`LHS_NUM_STARTS`) over all subwaves.
+
+The configuration is set in `parameters.py`: dataset folder, number of samples, perturbed parameter and interval, gradient
+descent settings and `OUTPUT_DIR`. The experiment itself is in `monte_carlo_simple.py`, statistics and plots are in
+`analysis.py`, and helpers are in `utils.py`.
+```bash
+python3 -m src.robustness_test.monte_carlo.monte_carlo_simple
+```
+The results are saved to `monte_carlo_parameter_results/`:
+* `i_step_improvement_statistics.json`: statistics for every number of starts i, both overall and per offset
+* `plots/`:
+  * `loss_vs_starts.png`: loss per number of starts, single vs. multi-start (log scale)
+  * `loss_ecdf.png`: ECDF of the loss per number of starts, single vs. multi-start
+  * `loss_gain_vs_starts.png`: absolute loss gain over single-start per number of starts
+  * `relative_gain_vs_starts.png`: relative loss gain over single-start per number of starts
+  * `single_vs_multi_scatter.png`: single-start loss vs. loss with `NUM_STARTS` starts per run
+  * `relative_gain_by_offset.png`: relative gain with `NUM_STARTS` starts per perturbation offset
+  * `loss_by_offset.png`: median loss per offset with 25–75 % and min–max bands, single-start vs. `NUM_STARTS` starts
+* `sample_<i>_wave_<j>/`: one folder per sample and perturbed subwave
+
+A run takes several hours per sample, so start it inside `screen` or `tmux`.
 
 # TODOs
 * Save original wave params and predicted wave params and approx. wave params and compare
