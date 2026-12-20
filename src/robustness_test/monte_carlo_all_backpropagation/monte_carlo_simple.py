@@ -86,7 +86,8 @@ def organize_results(results: dict[tuple[int, int], list[dict[str, Any]]]) -> di
 def main(
     perturbed_param: str = params.PERTURBED_PARAM,
     perturbation_interval: tuple[float, float] = params.PERTURBATION_INTERVAL,
-    perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE
+    perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE,
+    use_lhs: bool = True
 ) -> None:
     """
     Orchestrate the Monte Carlo parameter perturbation experiment.
@@ -98,13 +99,14 @@ def main(
         perturbed_param: The parameter of the subwave to perturb.
         perturbation_interval: The interval of perturbations to sweep.
         perturbation_interval_step_size: The step size of the perturbation interval.
+        use_lhs: Whether to use Latin hypercube sampling for multi-start optimization.
     Returns:
         None
     """
     np.random.seed(42)
     torch.manual_seed(42)
 
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    device = torch.device('cuda:1' if torch.cuda.is_available() else 'cpu')
     os.makedirs(params.OUTPUT_DIR, exist_ok=True)
 
     # Pick one random subwave per sample
@@ -137,13 +139,24 @@ def main(
         # TODO: temp fix, PhasePredictor overwrites the phase lr with params.LEARNING_RATE, so keep them equal
         'phase': (params.LEARNING_RATE, (-np.pi, np.pi)),
     }
+
+    if not use_lhs:
+        optimize_additional = {
+            'angle': (0.15, None),
+            'wavelength': (0.03, None),
+            'amplitude': (0.02, None),
+            'period': (0.015, None),
+            # TODO: temp fix, PhasePredictor overwrites the phase lr with params.LEARNING_RATE, so keep them equal
+            'phase': (params.LEARNING_RATE, None),
+        }
+
     for sample_idx, subwave_idx in tqdm(sample_subwave_map.items(), desc='Monte Carlo parameter sweep'):
         results[(sample_idx, subwave_idx)] = sweep_sample(
             sample_idx,
             subwave_idx,
             device,
             use_multistart=False,
-            optimize_additional=optimize_additional,
+            optimize_additional=optimize_additional, # type: ignore
             perturbed_param=perturbed_param,
             perturbation_interval=perturbation_interval,
             perturbation_interval_step_size=perturbation_interval_step_size
@@ -153,7 +166,7 @@ def main(
     offset_results = organize_results(results)
 
     # don't overwrite the multi-start and single start results
-    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}_lhs')
+    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}{"_lhs" if use_lhs else ""}')
     os.makedirs(output_dir, exist_ok=True)
 
     # Statistics per offset bucket and pooled over all offsets
@@ -171,4 +184,4 @@ def main(
         json.dump(offset_results, f, indent=2)
 
 if __name__ == '__main__':
-    main()
+    main(use_lhs=False)
