@@ -653,11 +653,11 @@ if __name__ == '__main__':
             # time_steps=7,
             # image_shape=(256, 256),
             loss_func=mse,
-            learning_rate=0.1,
-            patience=30,
-            improvement_threshold=1e-7, # being ignored
-            loss_stop=1e-7,
-            steps=800,
+            learning_rate=0.3,
+            patience=50,
+            improvement_threshold=1e-5, # being ignored
+            loss_stop=0.0001,
+            steps=600,
             device=torch.device('cuda' if torch.cuda.is_available() else 'cpu'),
             verbose=False,
             dataset_folder=dataset,
