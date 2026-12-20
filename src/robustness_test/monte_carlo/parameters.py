@@ -20,6 +20,7 @@ NUM_STARTS = 10
 LEARNING_RATE = 5e-3
 PATIENCE = 30
 IMPROVEMENT_THRESHOLD = 1e-6
+LOSS_STOP = 0.0001
 OPT_STEPS = 800
 VERBOSE = False
 
@@ -35,11 +36,14 @@ INTERVAL_STEPS_SIZE = 2
 # TODO: remove, temp only
 NUM_SAMPLES = 10
 NUM_STARTS = 4
-OPT_STEPS = 10_000
-IMPROVEMENT_THRESHOLD = 1e-5
-PATIENCE = 30
 INTERVAL_STEPS_SIZE = 2
 LHS_NUM_STARTS = 16
+LEARNING_RATE = 0.3
+PATIENCE = 50
+IMPROVEMENT_THRESHOLD = 1e-5
+LOSS_STOP = 0.0001
+OPT_STEPS = 10_000
+VERBOSE = False
 #######################################################################################################################################################
 
 # PERTURBATION_OFFSETS = np.concatenate([
