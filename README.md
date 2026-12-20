@@ -55,7 +55,42 @@ differences. To re-analyse an existing run without recomputing it, use `load_res
 ```bash
 python3 -m src.phase_predictor.tune_hyperparameters
 ```
+The plots of the run (see [Plots](#plots)) are saved to `datasets/hyperparameter_tuning/<dataset>/plots/<RUN>/`.
 The results of previous runs are recorded in `src/phase_predictor/hyperparameter_results.txt`.
+
+## Hyperparameter Sweep
+To test many configurations, `src/phase_predictor/hyperparameter_sweep.py` runs the tuning above for every combination of
+`LEARNING_RATES`, `PATIENCES`, `IMPROVEMENT_THRESHOLDS` and `LOSS_STOPS` (with a fixed number of `STEPS`), which are set at the top of the file.
+The combinations run in parallel in `NUM_WORKERS` processes, distributed round robin over the available GPUs.
+```bash
+python3 -m src.phase_predictor.hyperparameter_sweep
+```
+* For every combination a compact result file without the images is saved to `datasets/hyperparameter_tuning/<dataset>/sweep/<name>.json`,
+  e.g. `lr0.3_p50_it1e-05_ls0.0001_s600.json`. Existing files are loaded instead of recomputed, so an interrupted sweep can be resumed by
+  restarting it. Delete the folder after changing the optimizer, otherwise old results are reused.
+* For every combination the same statistics as for a single run are printed and the plots are saved to `sweep/plots/<name>/`.
+* `sweep/summary.json` is updated after every combination. At the end a ranking of all combinations is printed: sorted by the share of
+  samples whose phases are all within `PHASE_TOLERANCE` (0.05 rad, modulo 2π) of the true phases, then by the mean number of steps.
+
+## Plot a Single Configuration
+`src/phase_predictor/plot_hyperparameters.py` creates the plots for one configuration, set at the top of the file. It loads the result of
+the sweep if it exists and computes it otherwise. Each number of subwaves is reduced to the same number of samples.
+The plots are saved to `datasets/hyperparameter_tuning/<dataset>/plots_final/<name>/`.
+```bash
+python3 -m src.phase_predictor.plot_hyperparameters
+```
+
+## Plots
+For every configuration two plots are created:
+* `loss_curves.png`: the loss of every sample over the iterations (log scale), coloured by the number of subwaves.
+  A dot marks early stopping, a cross the best step, whose state is returned (`return_best_state`).
+* `loss_distribution.png`: stacked histogram of the final loss per sample (log scale) by number of subwaves
+  ([example](plots/loss_distribution.png)).
+
+Example of the loss curves for `learning_rate=0.3`, `patience=50`, `improvement_threshold=1e-5`, `loss_stop=1e-4` and `steps=600`
+on `wave_dataset_2`. With this high learning rate the loss oscillates, so runs often end with `loss_stop` at the low point of an oscillation.
+
+![Loss curves](plots/loss_curves.png)
 
 # Robustness to Parameter Perturbation & Single- vs Multi-Start
 The experiment in `src/robustness_test/monte_carlo/` tests how phase prediction degrades when a wave parameter is
