@@ -190,7 +190,7 @@ class PhasePredictor:
         Returns:
             Tensor: The computed loss value.
         """
-        return self.loss_func(self.generate_super_wave(phases).wave_img, self.original_wave.wave_img) # type: ignore
+        return self.factor * self.loss_func(self.generate_super_wave(phases).wave_img, self.original_wave.wave_img) # type: ignore
 
     def backpropagate(self) -> Tensor:
         """
@@ -200,7 +200,7 @@ class PhasePredictor:
             Tensor: The computed loss value after the optimization step.
         """
         self.optimizer.zero_grad()
-        loss = self.factor * self.loss(self.phases)
+        loss = self.loss(self.phases)
         loss.backward()
         self.optimizer.step()
         return loss
