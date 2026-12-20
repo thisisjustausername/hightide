@@ -48,6 +48,7 @@ def multi_start_optimization(
     learning_rate: float,
     improvement_threshold: float,
     patience: int | None,
+    loss_stop: float | None,
     steps: int,
     device: torch.device,
 ) -> dict:
@@ -66,6 +67,7 @@ def multi_start_optimization(
         learning_rate (float): Adam optimizer learning rate
         improvement_threshold (float): Minimum loss improvement that resets the patience counter
         patience (int | None): Patience steps before stopping on no improvement
+        loss_stop (float | None): Stop optimization if loss falls below this value
         steps (int): Maximum number of optimization steps per multi-start run
         device (torch.device): Torch device for computation
 
@@ -96,6 +98,7 @@ def multi_start_optimization(
             learning_rate=learning_rate,
             improvement_threshold=improvement_threshold,
             patience=patience,
+            loss_stop=loss_stop,
             device=device,
         )
 
@@ -145,6 +148,7 @@ def single_start(super_wave: SuperWave,
     learning_rate: float,
     improvement_threshold: float,
     patience: int | None,
+    loss_stop: float | None,
     steps: int,
     device: torch.device,
     optimize_additional: dict[str, float] | None = None
@@ -160,6 +164,7 @@ def single_start(super_wave: SuperWave,
         learning_rate (float): Adam optimizer learning rate
         improvement_threshold (float): Minimum loss improvement that resets the patience counter
         patience (int | None): Patience steps before stopping on no improvement
+        loss_stop (float | None): Stop optimization if loss falls below this value
         steps (int): Maximum number of optimization steps per multi-start run
         device (torch.device): Torch device for computation
         optimize_additional (dict[str, float] | None): Dictionary of additional parameters to optimize with their learning rates. Keys are parameter names, values are learning rates.
@@ -185,6 +190,7 @@ def single_start(super_wave: SuperWave,
         learning_rate=learning_rate,
         improvement_threshold=improvement_threshold,
         patience=patience,
+        loss_stop=loss_stop,
         device=device,
         optimize_additional=optimize_additional
     )
@@ -211,6 +217,7 @@ def lhs_multi_start(
     learning_rate: float,
     improvement_threshold: float,
     patience: int | None,
+    loss_stop: float | None,
     steps: int,
     device: torch.device,
     optimize_additional: dict[str, float],
@@ -226,6 +233,7 @@ def lhs_multi_start(
         learning_rate (float): Adam optimizer learning rate of the phases
         improvement_threshold (float): Minimum loss improvement that resets the patience counter
         patience (int | None): Patience steps before stopping on no improvement
+        loss_stop (float | None): Stop optimization if loss falls below this value
         steps (int): Maximum number of optimization steps per start
         device (torch.device): Torch device for computation
         optimize_additional (dict[str, float]): Additional parameters to optimize with their learning rates
@@ -242,6 +250,7 @@ def lhs_multi_start(
         learning_rate=learning_rate,
         improvement_threshold=improvement_threshold,
         patience=patience,
+        loss_stop=loss_stop,
         steps=steps,
         device=device,
         optimize_additional=optimize_additional,
@@ -294,6 +303,10 @@ def sweep_sample(
     Loads the sample once, creates initial phases once, then runs multi-start gradient
     descent for every offset.
 
+    use_mutlistart only activates the phase-multistart.
+    If multistart on all parameters has to be used set use multistart to false and add all params including phase to optimize additional
+    and add an interval to all that should use mutlistart.
+
     Args:
         sample_idx (int): Index of the sample in the dataset
         subwave_idx (int): Index of the subwave whose parameter gets perturbed
@@ -336,6 +349,7 @@ def sweep_sample(
             'learning_rate': params.LEARNING_RATE,
             'improvement_threshold': params.IMPROVEMENT_THRESHOLD,
             'patience': params.PATIENCE,
+            'loss_stop': params.LOSS_STOP,
             'steps': params.OPT_STEPS,
             'device': device,
         }
