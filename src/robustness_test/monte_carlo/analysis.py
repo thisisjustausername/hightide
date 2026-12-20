@@ -212,7 +212,7 @@ def plot_offset_distributions(
     _plot_band(ax, df, 'loss', f'Single start ({params.OPT_STEPS} steps)', color)
     ax.set_yscale('log')
     ax.set_xticks(sorted(df['offset'].unique()))
-    ax.set(xlabel=offset_label, ylabel='Loss (log)',
+    ax.set(xlabel=offset_label, ylabel='Loss',
            title='Median loss per offset (dark band 25–75 %, light band / dotted lines min–max)')
     ax.legend(loc='upper left')
     save(fig, 'loss_by_offset.png')
@@ -222,7 +222,7 @@ def plot_offset_distributions(
     sns.ecdfplot(data=df, x='loss', color=color, log_scale=True, ax=ax)
     for threshold in params.LOSS_THRESHOLDS:
         ax.axvline(threshold, color='0.5', linestyle=':', linewidth=0.8)
-    ax.set(xlabel='Loss (log)', ylabel='Fraction of runs with loss ≤ L', title='Loss ECDF (single start)')
+    ax.set(xlabel='Loss', ylabel='Fraction of runs with loss ≤ L', title='Loss ECDF (single start)')
     save(fig, 'loss_ecdf.png')
 
     # 3. Phase error of the perturbed subwave per offset
@@ -318,7 +318,7 @@ def plot_i_step_distributions(
     sns.stripplot(data=long, x='num_starts', y='loss', hue='method', hue_order=method_order, order=order, ax=ax,
                   palette={k: '0.25' for k in method_order}, dodge=True, size=2.5, alpha=0.5, jitter=0.15, legend=False)
     ax.set_yscale('log')
-    ax.set(xlabel=budget_label, ylabel='Loss (log)', title='Loss per number of starts (same total steps)')
+    ax.set(xlabel=budget_label, ylabel='Loss', title='Loss per number of starts (same total steps)')
     ax.legend(title=None, loc='upper right')
     save(fig, 'loss_vs_starts.png')
 
@@ -329,7 +329,7 @@ def plot_i_step_distributions(
                  log_scale=True, ax=ax, linestyle='--', legend=False)
     for threshold in params.LOSS_THRESHOLDS:
         ax.axvline(threshold, color='0.5', linestyle=':', linewidth=0.8)
-    ax.set(xlabel='Loss (log)', ylabel='Fraction of runs with loss ≤ L',
+    ax.set(xlabel='Loss', ylabel='Fraction of runs with loss ≤ L',
            title='Loss ECDF per number of starts (solid: multi start, dashed grey: single start, same steps)')
     legend = ax.get_legend()
     if legend is not None:
@@ -361,7 +361,7 @@ def plot_i_step_distributions(
     scatter_values = last[['single_init_loss', 'loss']].to_numpy(dtype=float)
     lo, hi = float(scatter_values.min()), float(scatter_values.max())
     ax.plot([lo, hi], [lo, hi], color='0.5', linestyle='--', linewidth=1, label='y = x (no gain)')
-    ax.set(xscale='log', yscale='log', xlabel=f'Single start loss, {max_steps} steps (log)', ylabel=f'Loss with {max_starts} starts (log)',
+    ax.set(xscale='log', yscale='log', xlabel=f'Single start loss, {max_steps} steps', ylabel=f'Loss with {max_starts} starts',
            title=f'Single start vs. {max_starts} starts ({max_steps} steps each)')
     ax.legend(loc='upper left')
     save(fig, 'single_vs_multi_scatter.png')
@@ -382,7 +382,7 @@ def plot_i_step_distributions(
 
     ax.set_yscale('log')
     ax.set_xticks(sorted(df['offset'].unique()))
-    ax.set(xlabel=f'Perturbation offset of {perturbed_param}', ylabel='Loss (log)',
+    ax.set(xlabel=f'Perturbation offset of {perturbed_param}', ylabel='Loss',
            title='Median loss per offset (dark band 25–75 %, light band / dotted lines min–max)')
     ax.legend(loc='upper left')
     save(fig, 'loss_by_offset.png')
