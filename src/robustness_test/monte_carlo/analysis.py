@@ -10,6 +10,8 @@ import pandas as pd
 import seaborn as sns
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
 import src.robustness_test.monte_carlo.parameters as params
 
@@ -167,6 +169,42 @@ def _plot_band(ax: Axes, data: pd.DataFrame, column: str, label: str, color: Any
     ax.plot(offsets, high, color=color, linewidth=0.8, linestyle=':')
 
 
+def _band_legend(ax: Axes, color: Any) -> None:
+    """
+    Add a lower right legend with the median lines plus entries explaining the bands drawn by _plot_band.
+
+    Args:
+        ax (Axes): Axes with one or more _plot_band series
+        color (Any): Color of the band legend entries (neutral grey if several series share the legend)
+    """
+    handles, labels = ax.get_legend_handles_labels()
+    handles += [
+        Patch(facecolor=color, alpha=0.28, linewidth=0),
+        (Patch(facecolor=color, alpha=0.12, linewidth=0), Line2D([], [], color=color, linewidth=0.8, linestyle=':')),
+    ]
+    labels += ['25–75 % of runs', 'min–max']
+    ax.legend(handles, labels, loc='lower right')
+
+
+def _set_offset_ticks(ax: Axes, offsets: list[float], positions: list[float] | None = None, max_labels: int = 21) -> None:
+    """
+    Put a tick at every offset but only label every k-th one so the labels do not overlap.
+
+    Labels are chosen symmetrically around offset 0 if it is present.
+
+    Args:
+        ax (Axes): Axes to set the x ticks on
+        offsets (list[float]): Sorted offset values
+        positions (list[float] | None): Tick positions (e.g. 0..n-1 for categorical seaborn plots); defaults to offsets
+        max_labels (int): Maximum number of labeled ticks
+    """
+    positions = list(offsets) if positions is None else list(positions)
+    step = max(1, int(np.ceil(len(offsets) / max_labels)))
+    anchor = offsets.index(0.0) if 0.0 in offsets else 0
+    labels = [f'{o:g}' if (idx - anchor) % step == 0 else '' for idx, o in enumerate(offsets)]
+    ax.set_xticks(positions, labels)
+
+
 def plot_offset_distributions(
     offset_results: Mapping[str, list[dict[str, Any]]],
     output_dir: str,
@@ -209,12 +247,11 @@ def plot_offset_distributions(
 
     # 1. Median loss per offset with 25-75 % band and min-max band
     fig, ax = plt.subplots(figsize=(9, 5))
-    _plot_band(ax, df, 'loss', f'Single start ({params.OPT_STEPS} steps)', color)
+    _plot_band(ax, df, 'loss', 'Single start', color)
     ax.set_yscale('log')
-    ax.set_xticks(sorted(df['offset'].unique()))
-    ax.set(xlabel=offset_label, ylabel='Loss',
-           title='Median loss per offset (dark band 25–75 %, light band / dotted lines min–max)')
-    ax.legend(loc='upper left')
+    _set_offset_ticks(ax, sorted(df['offset'].unique()))
+    ax.set(xlabel=offset_label, ylabel='Loss', title='Median loss per offset')
+    _band_legend(ax, color)
     save(fig, 'loss_by_offset.png')
 
     # 2. ECDF of loss: y at L = fraction of runs with loss < L
@@ -230,6 +267,7 @@ def plot_offset_distributions(
     offset_order = sorted(df['offset'].unique())
     sns.boxplot(data=df, x='offset', y='perturbed_phase_error', order=offset_order, ax=ax, showfliers=False, linewidth=1, color=color)
     sns.stripplot(data=df, x='offset', y='perturbed_phase_error', order=offset_order, ax=ax, color='0.25', size=2.5, alpha=0.5, jitter=0.25)
+    _set_offset_ticks(ax, offset_order, positions=list(range(len(offset_order))))
     ax.set(xlabel=offset_label, ylabel='Phase error of perturbed subwave', title='Phase error of the perturbed subwave per offset')
     save(fig, 'phase_error_by_offset.png')
 
@@ -369,6 +407,8 @@ def plot_i_step_distributions(
     # 6. Relative gain per perturbation offset for NUM_STARTS
     fig, ax = plt.subplots(figsize=(9, 5))
     box_with_points(last, 'offset', 'relative_gain', ax, colored=False)
+    last_offsets = sorted(last['offset'].unique())
+    _set_offset_ticks(ax, last_offsets, positions=list(range(len(last_offsets))))
     zero_line(ax)
     ax.set(xlabel=f'Perturbation offset of {perturbed_param}', ylabel='Relative loss gain vs. single start',
            title=f'Relative loss gain per offset ({max_starts} starts vs. single start, {max_steps} steps each)')
@@ -381,8 +421,8 @@ def plot_i_step_distributions(
         _plot_band(ax, last, column, label, color)
 
     ax.set_yscale('log')
-    ax.set_xticks(sorted(df['offset'].unique()))
+    _set_offset_ticks(ax, sorted(last['offset'].unique()))
     ax.set(xlabel=f'Perturbation offset of {perturbed_param}', ylabel='Loss',
-           title='Median loss per offset (dark band 25–75 %, light band / dotted lines min–max)')
-    ax.legend(loc='upper left')
+           title=f'Median loss per offset ({max_starts} starts vs. single start, {max_steps} steps each)')
+    _band_legend(ax, '0.5')
     save(fig, 'loss_by_offset.png')
