@@ -5,7 +5,9 @@
 \usepackage{amssymb}
 \usepackage{amsmath}
 \usepackage{mathtools}
+\usepackage{booktabs}
 \usepackage{graphicx}
+\usepackage{float}
 \usepackage{subcaption}
 \usepackage{algpseudocode}
 \usepackage{algorithm}
@@ -141,7 +143,7 @@ Accordingly we test the robustness of the proposed algorithm on perturbing multi
 Additionally, backpropagation over additional wave parameters will be investigated.
 This allows for improving perturbed wave parameters of the approximated wave $\Psi_{\mathrm{orig}}$ but bears the danger of deteriorating already well approximated parameters.
 
-\section{Dataset generation}
+\subsection{Dataset generation}
 The phase-prediction pipeline is being created for and benchmarked on simulated data but has the goal to be capable to generalize onto real data.
 Therefore, it is of the essence to generate wave series (a time-series of a superimposed wave) that match recorded wave series in an ascending order of accuracy.\todo{acc. not really the correct word here}
 The phase-prediction pipeline will be evaluated on different qualities of wave-series images ranging from simple superimposed wave series to masked and noised superimposed wave series with imprecise prepredicted wave parameters.
@@ -154,7 +156,7 @@ The solution of shared memory exists though introduces new problems especially w
 The hardware behind this workflow consisted of 128GB RAM and two NVIDIA V100 with 32GB VRAM respectively though the workflow is adjustable to the amount of GPU hardware available\todo{replace with at hand maybe}.
 
 
-\section{Phase Prediction Pipeline}
+\subsection{Phase Prediction Pipeline}
 The goal of this pipeline is the fitting of the phase parameters of the superimposed wave.
 We archieve this by minimizing the visual loss over the computed wave images.
 
@@ -162,9 +164,9 @@ Goal of the so-called Phase-Predictor is not directly an approximation of the or
 Rather we want to approximate the wave $\tilde\Psi$ in respect to the guessed parameter values of number of waves $d$, amplitudes $\eta = (\eta_1, \dots, \eta_d)^\top$, periods $\tau = (\tau_1, \dots, \tau_d)^\top$, angles $\alpha = (\alpha_1, \dots, \alpha_d)^\top$ and wavelengths $\lambda = (\lambda_1,  \dots, \lambda_d)^\top$ with the $i$-th element of each vector corresponding to the $i$-th subwave $\psi_i$ of $\Psi$.
 The parameters required for the algorithm can be partitioned into three groups
 \begin{enumerate}
-    \item Constants: \enspace Let $T \in \mathbb{N}$ be the number of timesteps\todo{Note: T-1 index for last timestep}, $\sigma \in \mathbb{R}$ the time interval in seconds between timesteps and $\rho \in \mathbb{R}$ the number of pixels per kilometer.
+    \item Constants: \enspace Let $T \in \mathbb{N}$ be the number of timesteps\todo{Note: T-1 index for last timestep}, $\sigma \in \mathbb{R}$ the time interval in seconds between timesteps and $\varrho \in \mathbb{R}$ the number of pixels per kilometer.\todo{only use consts that directly appear in algo maybe}
     \item Approx. Params.: \enspace Let $d \in \mathbb{N}_0$ be the number of waves in the image, $\eta \in \mathbb{R}^d$ the amplitudes, $\tau \in \mathbb{R}^d$ the periods, $\alpha \in \mathbb{R}^d$ the angles and $\lambda \in \mathbb{R}^d$ the wavelengths of the $d$ subwaves $\psi_i$ of $\Psi$.
-    \item Algo.-specific Params.: \enspace Let $\gamma \in \mathbb{R}$ be the learning rate of the optimizer, $p \in \mathbb{N}$ the patience for early stopping (if unset, no early stopping will be used) and $\theta \in \mathbb{R}$ the upper bound of improvement that needs to happen in the last $p$ steps to avoid early stopping.
+    \item Algo.-specific Params.: \enspace Let $\gamma \in \mathbb{R}$ be the learning rate of the optimizer, $p \in \mathbb{N}$ the patience for early stopping (if unset, no early stopping will be used) and $\theta \in \mathbb{R}$ the upper bound of improvement that needs to happen in the last $p$ steps to avoid early stopping. Additionally let $\varepsilon \in \mathbb{R^+}$ be a boundary to stop optimizing when the loss falls below it.
 \end{enumerate}
 Let $\Psi_{\mathrm{orig}}$ be the original wave function, that has to be approximated.\todo{orig. not $x \in \mathbb{R}^2$ but in $[0, 248]^2$}\todo{The whole operation $\Psi$ on $Q, [T-1]$ could be written as Tensor-operation}
 
@@ -181,7 +183,7 @@ $$
         \Require \textsc{Constants: } $T,\: \sigma,\: \varrho$
         \Statex \hspace{2.75em} \textsc{Approx. Wave Params.: } $d,\: \eta,\: \lambda,\: \tau,\: \alpha$
         \Statex \hspace{2.75em} \textsc{Loss Func.: } $L : \mathbb{R}^{Q \times 2} \to \mathbb{R}$
-        \Statex \hspace{2.75em} \textsc{Alg. Params.: } $\gamma,\: p,\: \theta$
+        \Statex \hspace{2.75em} \textsc{Alg. Params.: } $\gamma,\: p,\: \theta,\: \varepsilon$
         % \Ensure $\Psi_k(x, t) \xrightarrow{k \to \infty} \Psi_{\mathrm{orig}}(x, t) \quad \forall x \in \mathbb{R}^2\:\: \forall t \in [T-1]$
         % \Function{Optimize }{$T,\: \sigma,\: \varrho,\: d,\: \eta,\: \lambda,\: \tau,\: \alpha,\: \Psi_{\mathrm{orig}}$}
         \Function{Optimize }{$Q,\: T,\: \Psi, \Psi_{\mathrm{orig}}$}
@@ -209,28 +211,107 @@ In the following section we will provide insights into our design decisions.
 \subsection{Loss Function}\label{subsec:loss-func}
 Since the loss function directly defines the focal points for the difference in the original wave $\Psi_{orig}$ and the approximated wave $\Psi_{approx}$. We show that the Mean Squared Error (MSE) yields better convergence properties than other loss functions.\todo{only for reasonable loss funcs}
 
+\subsection{Hyperparameter Tuning}\label{subsec:hyper-tune}
+The phase fitting algorithm in \ref{alg:phase-fitting} is highly sensitive to the choice of hyperparameters.
+Hence we test a broad range of combinations (110) to the find one balancing performance and accuracy while staying robust to perturbations.
+We report the best one to be as followed
+\begin{table}[h]
+    \centering
+    \label{tab:hyp-params}
+    \begin{tabular}{l c}
+       \toprule
+       \textbf{Hyperparameter} & \textbf{Value} \\
+       \midrule
+       learning rate $\gamma$ & 0.3 \\
+       patience $p$ & 50 \\
+       improvement threshold $\theta$ & $10^{-5}$ \\
+       loss stop $\varepsilon$ & $10^{-4}$ \\
+       maximum steps & 600
+    \end{tabular}
+    \caption{Best choice of hyperparameters}
+\end{table}
+
+\begin{figure}[h]
+    \centering
+    \includegraphics[width=0.8\linewidth]{images/hyperparameter_tuning_loss_curves.png}
+    \caption{Loss curves}
+    \label{img:hyp-params-curve}
+\end{figure}
+As visualized in \ref{img:hyp-params-curve} the optimizer converges to a solution with loss smaller than $10^{-4}$ for a single wave in the image at a median of 61 steps and for 4 waves in 114 steps. 
+
 \subsection{Perturbation Analysis}
-Robustness regarding perturbed wave parameters is of the essence for the proposed algorithm since real world applications in general input approximated wave parameters rather than the exact ones.
-We therefore use different strategies that are known to minimize the probability of Gradient Descent converging to a shallow local minimum and provide further adaptations allowing for refined approximations.
+Robustness regarding perturbed wave parameters is of the essence for the proposed algorithm since real world applications in general input approximated wave parameters rather than the exact values.
+Therefore, we use different strategies that are known to minimize the probability of Gradient Descent converging to a shallow local minimum and provide further adaptations allowing for refined approximations.
 
 \subsubsection{Multi Start Gradient Descent}
 Since Gradient Descent (GD) is dependend on the starting point.
 In order to reach better results, gradient descent can be performed for multiple starting points with the goal of picking at least one starting point that avoids a local minimum GD earlier converged to.\todo{actually not only avoiding but converging to something smaller or hitting smth smaller wo convergence}
-This technique is by the factor of starting points computationally more expensive though allows for better results.\todo{maybe remove this}
-As shown in \ref{subsec:loss-func}  gradient descent converges almost surely to a perfect solution. In order to understand whether Multi~Start~GD yields any improvements to Single~Start~GD we therefore need to investigate the behaviour of GD for perturbed parameters.
+This technique is by the factor of starting points computationally more expensive though allows for better results though pruning methods exist.\todo{maybe remove this}
+Furthermore, the multiple starting points are picked by sampling over the perturbation interval with a set step size.\todo{picking the results from grid} 
+As shown in \ref{subsec:loss-func}  gradient descent converges almost surely to a perfect solution. In order to understand whether Multi~Start~GD yields any improvements to Single~Start~GD we therefore need to investigate the behaviour of GD for perturbed parameters.\todo{add results}
+For Single~Parameter~Perturbation as performed in \ref{subsubsec:single-param-perturb} we find that Multi~Start~Gradient~Descent yields better results than Single~Start~GD. This is expected as Multi~Start~GD is being performed with the same start as Single~Start GD and $k-1$ additional starts for a total amount of $k \in \mathbb{N}$ starts.
+Though this ignores, that Multi~Start is $k$ times more expensive.
+To mitigate this computational inequality we perform Single~Start~GD by raising the limit $d \in \mathbb{N}$ steps to $kd$ total steps.
+Subsequently, in total Single~Start~GD performs the same amount of total steps as Mutli~Start~GD allowing for a fair comparison between btoh methods.
+With this adaptation we find Single~Start~GD to be more precise. We want to note that this might not be the consequence of GD with a single starting point being superior to GD with multiple starting points but problem and implementation specific.\todo{add note about fix learning rate no lr warmup etc.}
 
 
-\subsubsection{Single Parameter Perturbation}
+\subsubsection{Single Parameter Perturbation}\label{subsubsec:single-param-perturb}
+We investgate under how much perturbation Algorithm \ref{alg:phase-fitting} will still behave stable.
+Different superimposition scenarios are generated so that the robustness of the algorithm can be observed under different circumstances.
+Focus lies on the curation of a diverse subset\todo{representing real world ...} of real world airglow wave approximations.
+In order to balance interpretability of the results we focus on the most probable scenarios and then test the perturbation for randomly distributed waves in order to provide minimal almost surely always applying perturbation intervals.\todo{upper bounds for the ...}
+
+Following, we pick one subwave of the superimposed wave and disturb a specific wave parameter.
+Subsequently, no global minimum is guaranteed to exist for an arbitrary\todo{hinreichend engl} loss function $L$.
+Hence, it is unclear whether gradient descent will converge to a\todo{gut konzipierte lsg. engl} solution.
+Furthermore, in general the minimal loss that can be reached is far greater than $0$.\todo{global minimum}
+This causes the computed loss of the algorithm to be difficult to interpret since it is unknown how much of the\todo{abweichung von 0 engl} deviation is caused by the global minimum being greater than 0 and how much of it attributes to an optimization that is unstable in regards to perturbation.
+
+Using a Monte-Carlo test for each wave parameter (except for phase) we\todo{bestimmen} determine an interval of perturbation in which the algorithm converges with 95\% probability and the limit lies under a set upper bound $L_{max}$.
+We define a result to be sufficient when the overall loss is lower than $10^{-3}$.\todo{rather use SVD singular values to avoid loss} When perturbing a single wave parameter on a wave created by two superimposing waves of similar parameter settings (in order to generate a more difficult two wave problem). Following results can be presented for perturbation intervals which still yield an optimal solution of the individual parameters
+\begin{table}[h]
+    \centering
+    \begin{tabular}{l c}
+       \toprule
+       \textbf{Parameter} & \textbf{Perturbation Range} \\
+       \midrule
+       angle $\gamma$ & $\pm 5^\circ$ \\
+    \end{tabular}
+    \caption{Stable Perturbation Intervals}
+    \label{tab:stable-perturb-interval}
+\end{table}
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=1\linewidth]{images/loss_by_offset_angle.png}
+  \caption{Loss by perturbation of angle}
+  \label{img:loss-offsec-angle}
+\end{figure}
+
+\todo{maybe check by how many pixels still have "somewhat" correct prediction for how many percent in time}
+
+% nor in the case of the convergence to a loss $\mathcal{L} \gg 0$ 
+% Hence, the algorithm is being tested on 
+% Hence, 4 scenarios are being tested. 
+% Benchmark waves are being generated 
 
 \subsubsection{Multi Parameter Perturbation}
 
 \subsubsection{Masking and Noising}
 
 \subsection{Multi Parameters Optimization}
+The most pressing issue of Multi~Parameter~Optimization compared to optimization over the phases only is stability of the algorithm.
+We test on a randomized dataset whether the Optimizer performs worse when performing backpropagation over all parameters compared to backpropagation over the phases only.
+We will run this experiment with exact wave parameters (excluding phases) and with perturbed wave parameters.
 
+Even 
+\todo{should add appendix or not}
 \section{Results}\label{sec:results}
 \section{Discussion}
 \section{Conclusion}
 \section{References}
 
+% Also maybe loss function that explicitly focuses more on the area to observe
 \end{document}
+
+
