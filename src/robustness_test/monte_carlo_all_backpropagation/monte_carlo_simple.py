@@ -87,7 +87,8 @@ def main(
     perturbed_param: str = params.PERTURBED_PARAM,
     perturbation_interval: tuple[float, float] = params.PERTURBATION_INTERVAL,
     perturbation_interval_step_size: float = params.INTERVAL_STEPS_SIZE,
-    use_lhs: bool = True
+    use_lhs: bool = True,
+    output_dir: str | None = None
 ) -> None:
     """
     Orchestrate the Monte Carlo parameter perturbation experiment.
@@ -96,10 +97,11 @@ def main(
     PERTURBATION_INTERVAL sequentially, and saves the results.
 
     Args:
-        perturbed_param: The parameter of the subwave to perturb.
-        perturbation_interval: The interval of perturbations to sweep.
-        perturbation_interval_step_size: The step size of the perturbation interval.
-        use_lhs: Whether to use Latin hypercube sampling for multi-start optimization.
+        perturbed_param (str): The parameter of the subwave to perturb.
+        perturbation_interval (tuple[float, float]): The interval of perturbations to sweep.
+        perturbation_interval_step_size (float): The step size of the perturbation interval.
+        use_lhs (bool): Whether to use Latin hypercube sampling for multi-start optimization.
+        output_dir (str | None): The directory to save the output.
     Returns:
         None
     """
@@ -166,7 +168,8 @@ def main(
     offset_results = organize_results(results)
 
     # don't overwrite the multi-start and single start results
-    output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}{"_lhs" if use_lhs else ""}')
+    if output_dir is None:
+        output_dir = os.path.join(params.OUTPUT_DIR, f'all_backpropagation_{perturbed_param}{"_lhs" if use_lhs else ""}')
     os.makedirs(output_dir, exist_ok=True)
 
     # Statistics per offset bucket and pooled over all offsets
@@ -184,4 +187,10 @@ def main(
         json.dump(offset_results, f, indent=2)
 
 if __name__ == '__main__':
-    main(use_lhs=False)
+    main(
+        use_lhs=False,
+        output_dir=os.path.join(params.OUTPUT_DIR, 'all_backpropagation_angle_no_lhs_2'),
+        perturbed_param='angle',
+        perturbation_interval=(-10, 10),
+        perturbation_interval_step_size=0.5
+    )
